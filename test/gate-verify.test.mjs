@@ -39,6 +39,8 @@ describe('gate-verify & semantic-prompt & CLI', () => {
       assert.equal(report.verdict, 'BLOCK');
       assert.ok(report.blockingReasons.some((r) => r.includes('LR-05')));
       assert.ok(report.warnings.some((w) => w.includes('LR-04/LR-08')));
+      assert.ok(report.plainVerdict && report.plainVerdict.includes('还没做完'));
+      assert.ok(Array.isArray(report.plainReasons) && report.plainReasons.length >= 2);
 
       // 验证落盘报告存在且不含明文密钥
       const written = fs.readFileSync(path.join(dir, '.dsh/gate-report.json'), 'utf8');

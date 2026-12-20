@@ -174,6 +174,8 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       const renderedText = statusTool.output.render({}, status)[0].text;
       assert.ok(renderedText.includes('restrictBroken=false'));
       assert.ok(renderedText.includes('lastAppliedDenyTools=[write,edit,apply_patch,sh_write,sh_run]'));
+      assert.ok(renderedText.includes('sessionBaseSha='));
+      assert.ok(renderedText.includes('humanOverrides=0'));
 
       // 1) Lead 只读命令放行：调用 next() 恰好 1 次，返回 { kind: 'allow' }
       const allowRun = await host.rootCtx.waterfall('tools/pre-execute', {
@@ -528,6 +530,8 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       assert.equal(v1.humanOverrides.badge, 'HUMAN_OVERRIDE ×1');
       const rendered = verifyTool.output.render({}, v1)[0].text;
       assert.ok(rendered.includes('HUMAN_OVERRIDE ×1'));
+      assert.ok(rendered.includes('baseRef='));
+      assert.ok(rendered.includes('大白话结论：监工复核通过'));
       assert.equal(fs.existsSync(path.join(dir, '.dsh', 'audit.jsonl')), true);
 
       // 4) 再次发起 ask 但用户点“拒绝”（文件未变化），下一次普通工具调用清掉过期待核销项；随后外部篡改仍报 TAMPER_DETECTED
