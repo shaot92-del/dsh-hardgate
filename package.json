@@ -1,0 +1,46 @@
+{
+  "name": "dsh-hardgate",
+  "version": "0.1.0",
+  "description": "DSH 硬门禁管理员：面向 DeepSeek Harness 的零依赖工程治理与 0-Token 机械门禁插件",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./lib/index.js",
+  "bin": {
+    "dsh-hardgate": "./bin/dsh-hardgate.mjs"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./schemas/gates.schema.json": "./schemas/gates.schema.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "verify": "node bin/dsh-hardgate.mjs verify --root .",
+    "gate": "npm test && npm run verify"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "schemas/",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "hardgate",
+    "governance",
+    "guardrails",
+    "cordis"
+  ],
+  "license": "MIT"
+}

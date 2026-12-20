@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh-hardgate.local/schemas/gates.schema.json",
+  "title": "DSH Hardgate Configuration",
+  "description": "项目级 dsh-hardgate 机械门禁与语义终审规则配置（.dsh-gates.json）",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "string",
+      "default": "1.0"
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["team", "solo"],
+      "default": "team"
+    },
+    "projectVersion": {
+      "type": "string",
+      "description": "当前项目版本号（用于 LR-06 检查豁免是否跨版本静默继承，留空则尝试读取 package.json）"
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "denyTools": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "allowTools": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "denyCommands": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "allowCommands": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "scanDirs": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "ignorePaths": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "patterns": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "checkPrivateIp": { "type": "boolean", "default": true },
+        "checkPersonalPaths": { "type": "boolean", "default": true },
+        "maxFileBytes": { "type": "integer", "minimum": 1024, "default": 1048576 },
+        "action": {
+          "type": "string",
+          "enum": ["block", "warn"],
+          "default": "block"
+        }
+      }
+    },
+    "phraseLinter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "scanFiles": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "ignoreCodeBlocks": { "type": "boolean", "default": true },
+        "absoluteClaims": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "triggers": { "type": "array", "items": { "type": "string" } },
+            "requiredFields": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "apologyCheck": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "triggers": { "type": "array", "items": { "type": "string" } },
+            "requiredFields": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "waivers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "ledgerPath": { "type": "string", "default": "docs/waivers.json" },
+        "requireLedgerFile": { "type": "boolean", "default": false },
+        "forbidSilentCarryOver": { "type": "boolean", "default": true }
+      }
+    },
+    "antiFakeGreen": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "forbidTestAssertionRemoval": { "type": "boolean", "default": true },
+        "treatSkipAsFail": { "type": "boolean", "default": true },
+        "testFilePatterns": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "semanticReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "checklist": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

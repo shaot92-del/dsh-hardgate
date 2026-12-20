@@ -1,0 +1,9 @@
+node_modules/
+*.log
+_runtime.log
+gate-report.json
+logs/
+backups/
+release-evidence-*/
+.DS_Store
+Thumbs.db

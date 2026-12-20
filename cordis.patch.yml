@@ -1,0 +1,21 @@
+# dsh-hardgate 组合包补丁：把「硬门禁管理员」插件行插入 profile 的 loader。
+#
+# 说明（对齐 DSH 0.3.0-rc.4 / Cordis 4.2 实测契约）：
+# 1. 插入行必须放在包内 cordis.patch.yml，用户只需在 profile 的 cordis.patch.yml 中按 id 覆盖 config。
+# 2. inject 必须显式声明所需服务（tools），否则 Cordis 会抛 cannot get property "tools" without inject。
+# 3. agent/created 跨作用域事件由 lib/event-ctx.js 经 Symbol.for('cordis.root') 订阅，无需额外 inject。
+- insert:
+    - id: hardgate
+      name: dsh-hardgate
+      inject: ['tools']
+      config:
+        # 目标项目根目录；留空时默认取进程当前工作目录 process.cwd()
+        projectRoot: ''
+        # 运行模式：'auto'（优先读项目 .dsh-gates.json / AGENTS.md）| 'team' | 'solo'
+        mode: 'auto'
+        # 当宿主会话未显式带 role 字段时，按 session/agent ID 正则判定子代理
+        subagentIdPattern: '^(worker|coder|tester|reviewer|subagent)[-_]'
+        # 是否启用可选的 pre-execute / post-result 探测钩子（仅宿主支持时生效，不支持如实报告）
+        enableOptionalHooks: true
+        # 默认报告落盘相对路径（相对 projectRoot）；留空则仅返回 JSON 不落盘
+        reportPath: ''
