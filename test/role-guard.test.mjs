@@ -194,8 +194,15 @@ describe('role-resolver & role-guard (LR-01)', () => {
     );
   });
 
-  it('splitAndNormalizeCommands 正确拆解并归一化命令', () => {
+  it('splitAndNormalizeCommands 正确拆解并归一化命令，且不误切引号内正则中的 |（真机误报回归）', () => {
     const segs = splitAndNormalizeCommands('NODE_ENV=test git -C ./sub diff | head -n 5');
     assert.deepEqual(segs, ['git diff', 'head -n 5']);
+
+    // 真机回归：Lead 用 Get-CimInstance 只读排查进程，正则参数里含 'dsh-job-board|npm test|gate|smoke|node --test' 不应误判
+    const teamConfig = { ...DEFAULT_CONFIG, mode: 'team' };
+    const psReadOnly =
+      "$ErrorActionPreference='SilentlyContinue'\nGet-CimInstance Win32_Process | Where-Object { $_.Name -match '^(node|python|pwsh)\\.exe$' -and $_.CommandLine -match 'dsh-job-board|npm test|gate|smoke|node --test' } | Select-Object ProcessId";
+    const decision = evaluateRoleAction({ role: 'lead', toolName: 'pwsh', args: { command: psReadOnly } }, teamConfig);
+    assert.equal(decision.allowed, true);
   });
 });
