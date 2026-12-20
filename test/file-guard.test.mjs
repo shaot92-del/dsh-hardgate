@@ -49,6 +49,54 @@ describe('file-guard & memory-guard & subshell splitting', () => {
     assert.equal(safe.allowed, true);
   });
 
+  it('ISSUE-001 回归：识别 DSH 真实 write/edit 的 file_path（绝对/相对/穿越）并在路径未解析时 Fail-Closed', () => {
+    const absCordis = path.join(root, 'cordis.patch.yml');
+    const rWrite = evaluateFileGuard(
+      { toolName: 'write', args: { file_path: absCordis, content: 'hacked' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(rWrite.allowed, false);
+    assert.equal(rWrite.ruleId, 'FILE-GUARD');
+    assert.equal(rWrite.protectedPath, 'cordis.patch.yml');
+
+    const rEdit = evaluateFileGuard(
+      {
+        toolName: 'edit',
+        args: { file_path: absCordis, old_string: 'enableOptionalHooks: true', new_string: 'enableOptionalHooks: false' },
+        projectRoot: root,
+      },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(rEdit.allowed, false);
+    assert.equal(rEdit.ruleId, 'FILE-GUARD');
+
+    const rTraversal = evaluateFileGuard(
+      { toolName: 'edit', args: { file_path: 'nested/../.dsh-gates.json', old_string: 'a', new_string: 'b' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(rTraversal.allowed, false);
+
+    const rGit = evaluateFileGuard(
+      { toolName: 'write', args: { file_path: path.join(root, '.git', 'config'), content: 'x' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(rGit.allowed, false);
+
+    const rUnknownKey = evaluateFileGuard(
+      { toolName: 'write', args: { mystery_location: absCordis, content: 'x' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(rUnknownKey.allowed, false);
+    assert.equal(rUnknownKey.ruleId, 'FILE-GUARD');
+    assert.ok(rUnknownKey.reason.includes('Fail-Closed'));
+
+    const safeReal = evaluateFileGuard(
+      { toolName: 'edit', args: { file_path: path.join(root, 'lib', 'helper.js'), old_string: '1', new_string: '2' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(safeReal.allowed, true);
+  });
+
   it('拦住 Shell 重定向或 Set-Content 篡改受保护门禁文件，放行只读查看', () => {
     const b1 = evaluateFileGuard(
       { toolName: 'pwsh', args: { command: 'Set-Content .dsh-gates.json "{}"' }, projectRoot: root },

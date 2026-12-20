@@ -213,19 +213,32 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       assert.deepEqual(childRun.decision, { kind: 'allow' });
       assert.equal(childRun.nextCalls, 1);
 
-      // 4b) 门禁自保护（FILE-GUARD）：子代理修改 .dsh-gates.json 被拒，修改业务文件 lib/helper.js 放行
+      // 4b) 门禁自保护（FILE-GUARD）：子代理修改 .dsh-gates.json / cordis.patch.yml（含真实 file_path 字段）被拒，修改业务文件 lib/helper.js 放行
       const childTamperGate = await host.rootCtx.waterfall('tools/pre-execute', {
         name: 'write',
-        arguments: Object.freeze({ path: '.dsh-gates.json', content: '{}' }),
+        arguments: Object.freeze({ file_path: path.join(dir, '.dsh-gates.json'), content: '{}' }),
         agent: childAgent,
       });
       assert.equal(childTamperGate.decision.kind, 'deny');
       assert.ok(childTamperGate.decision.reason.includes('FILE-GUARD'));
       assert.equal(childTamperGate.nextCalls, 0);
 
+      const childEditCordis = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'edit',
+        arguments: Object.freeze({
+          file_path: path.join(dir, 'cordis.patch.yml'),
+          old_string: 'enableOptionalHooks: true',
+          new_string: 'enableOptionalHooks: false',
+        }),
+        agent: childAgent,
+      });
+      assert.equal(childEditCordis.decision.kind, 'deny');
+      assert.ok(childEditCordis.decision.reason.includes('FILE-GUARD'));
+      assert.equal(childEditCordis.nextCalls, 0);
+
       const childNormalWrite = await host.rootCtx.waterfall('tools/pre-execute', {
         name: 'write',
-        arguments: Object.freeze({ path: 'lib/helper.js', content: 'export const x = 1;\n' }),
+        arguments: Object.freeze({ file_path: path.join(dir, 'lib', 'helper.js'), content: 'export const x = 1;\n' }),
         agent: childAgent,
       });
       assert.deepEqual(childNormalWrite.decision, { kind: 'allow' });
@@ -341,7 +354,7 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       // solo 模式正常写代码与跑测均放行
       const writeOk = await host.rootCtx.waterfall('tools/pre-execute', {
         name: 'write',
-        arguments: Object.freeze({ path: 'src/app.js', content: 'export const ok = true;\n' }),
+        arguments: Object.freeze({ file_path: path.join(dir, 'src', 'app.js'), content: 'export const ok = true;\n' }),
         agent: soloAgent,
       });
       assert.deepEqual(writeOk.decision, { kind: 'allow' });
@@ -355,10 +368,10 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       assert.deepEqual(testOk.decision, { kind: 'allow' });
       assert.equal(testOk.nextCalls, 1);
 
-      // solo 模式下 FILE-GUARD 门禁自保护依然硬拦
+      // solo 模式下 FILE-GUARD 门禁自保护依然硬拦（使用真实 file_path）
       const tamperDenied = await host.rootCtx.waterfall('tools/pre-execute', {
         name: 'write',
-        arguments: Object.freeze({ path: '.dsh-gates.json', content: '{}' }),
+        arguments: Object.freeze({ file_path: path.join(dir, '.dsh-gates.json'), content: '{}' }),
         agent: soloAgent,
       });
       assert.equal(tamperDenied.decision.kind, 'deny');
