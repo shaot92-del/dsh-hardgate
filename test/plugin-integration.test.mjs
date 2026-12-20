@@ -309,4 +309,65 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('默认 solo 单对话模式：放行写工具与跑测，不触发 LR-01 遮断，但 FILE-GUARD 门禁自保护依然拦截', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-solo-'));
+    try {
+      const host = createMockCordisHost();
+      apply(host.pluginCtx, { projectRoot: dir });
+
+      const soloId = randomUUID();
+      let restrictCalled = false;
+      const soloAgent = {
+        id: soloId,
+        session: { id: soloId, header: { origin: 'user', delegationDepth: 0 } },
+        options: { subagentDepth: 0 },
+        ctx: {
+          tools: {
+            restrict() {
+              restrictCalled = true;
+              return () => {};
+            },
+          },
+        },
+      };
+      host.rootCtx.emit('agent/created', { agent: soloAgent });
+      assert.equal(restrictCalled, false);
+
+      const status = await host.registeredTools.get('hardgate_status').execute({});
+      assert.equal(status.mode, 'solo');
+      assert.equal(status.restrictedSessions, 0);
+
+      // solo 模式正常写代码与跑测均放行
+      const writeOk = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'write',
+        arguments: Object.freeze({ path: 'src/app.js', content: 'export const ok = true;\n' }),
+        agent: soloAgent,
+      });
+      assert.deepEqual(writeOk.decision, { kind: 'allow' });
+      assert.equal(writeOk.nextCalls, 1);
+
+      const testOk = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'pwsh',
+        arguments: Object.freeze({ command: 'npm test' }),
+        agent: soloAgent,
+      });
+      assert.deepEqual(testOk.decision, { kind: 'allow' });
+      assert.equal(testOk.nextCalls, 1);
+
+      // solo 模式下 FILE-GUARD 门禁自保护依然硬拦
+      const tamperDenied = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'write',
+        arguments: Object.freeze({ path: '.dsh-gates.json', content: '{}' }),
+        agent: soloAgent,
+      });
+      assert.equal(tamperDenied.decision.kind, 'deny');
+      assert.ok(tamperDenied.decision.reason.includes('FILE-GUARD'));
+      assert.equal(tamperDenied.nextCalls, 0);
+
+      host.pluginCtx.dispose();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -103,12 +103,13 @@ describe('role-resolver & role-guard (LR-01)', () => {
   });
 
   it('为 Lead 生成真实 tools.restrict 清单，solo 模式与子代理不遮断', () => {
-    const leadPlan = getRoleRestrictionPlan('lead', DEFAULT_CONFIG);
+    const teamConfig = { ...DEFAULT_CONFIG, mode: 'team' };
+    const leadPlan = getRoleRestrictionPlan('lead', teamConfig);
     assert.equal(leadPlan.shouldRestrict, true);
     assert.ok(leadPlan.denyTools.includes('write'));
     assert.ok(leadPlan.denyTools.includes('apply_patch'));
 
-    const coderPlan = getRoleRestrictionPlan('coder', DEFAULT_CONFIG);
+    const coderPlan = getRoleRestrictionPlan('coder', teamConfig);
     assert.equal(coderPlan.shouldRestrict, false);
 
     const soloPlan = getRoleRestrictionPlan('lead', { ...DEFAULT_CONFIG, mode: 'solo' });
@@ -116,34 +117,35 @@ describe('role-resolver & role-guard (LR-01)', () => {
   });
 
   it('拦住 Lead 越权写文件以及 pwsh 复合/包装命令绕过（&&、npx、git -C、cmd /c）', () => {
-    const writeCheck = evaluateRoleAction({ role: 'lead', toolName: 'write' }, DEFAULT_CONFIG);
+    const teamConfig = { ...DEFAULT_CONFIG, mode: 'team' };
+    const writeCheck = evaluateRoleAction({ role: 'lead', toolName: 'write' }, teamConfig);
     assert.equal(writeCheck.allowed, false);
     assert.equal(writeCheck.ruleId, 'LR-01');
 
-    const editCheck = evaluateRoleAction({ role: 'lead', toolName: 'apply_patch' }, DEFAULT_CONFIG);
+    const editCheck = evaluateRoleAction({ role: 'lead', toolName: 'apply_patch' }, teamConfig);
     assert.equal(editCheck.allowed, false);
 
     const bypass1 = evaluateRoleAction(
       { role: 'lead', toolName: 'pwsh', args: { command: 'echo ok && npx vitest run' } },
-      DEFAULT_CONFIG,
+      teamConfig,
     );
     assert.equal(bypass1.allowed, false);
 
     const bypass2 = evaluateRoleAction(
       { role: 'lead', toolName: 'pwsh', args: { command: 'git -C D:/repo diff --stat' } },
-      DEFAULT_CONFIG,
+      teamConfig,
     );
     assert.equal(bypass2.allowed, false);
 
     const bypass3 = evaluateRoleAction(
       { role: 'lead', toolName: 'pwsh', args: { command: 'cmd /c "npm run gate"' } },
-      DEFAULT_CONFIG,
+      teamConfig,
     );
     assert.equal(bypass3.allowed, false);
 
     const safeRead = evaluateRoleAction(
       { role: 'lead', toolName: 'read', args: { path: 'README.md' } },
-      DEFAULT_CONFIG,
+      teamConfig,
     );
     assert.equal(safeRead.allowed, true);
   });
@@ -151,6 +153,7 @@ describe('role-resolver & role-guard (LR-01)', () => {
   it('支持白名单优先（allowTools / allowCommands）', () => {
     const strictCfg = {
       ...DEFAULT_CONFIG,
+      mode: 'team',
       roles: {
         lead: {
           allowTools: ['read', 'pwsh'],

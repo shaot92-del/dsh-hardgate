@@ -45,7 +45,7 @@ node bin/dsh-hardgate.mjs check-diff --root /path/to/your-repo
   name: dsh-hardgate
   config:
     projectRoot: 'D:/your-project'
-    mode: 'team'
+    mode: 'solo'  # 单对话默认 solo；需要主控/子代理分工隔离时改为 'team'
     subagentIdPattern: '^(worker|coder|tester|reviewer|subagent)[-_]'
     enableOptionalHooks: true
     reportPath: ''

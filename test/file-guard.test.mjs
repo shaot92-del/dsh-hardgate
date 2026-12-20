@@ -72,18 +72,19 @@ describe('file-guard & memory-guard & subshell splitting', () => {
   });
 
   it('splitAndNormalizeCommands 拆解 $(...) 与反引号子命令替换并拦住 Lead 绕过', () => {
+    const teamConfig = { ...DEFAULT_CONFIG, mode: 'team' };
     const segs1 = splitAndNormalizeCommands('echo $(npm test)');
     assert.ok(segs1.includes('npm test'));
 
     const d1 = evaluateRoleAction(
       { role: 'lead', toolName: 'pwsh', args: { command: 'echo $(npm test)' } },
-      DEFAULT_CONFIG,
+      teamConfig,
     );
     assert.equal(d1.allowed, false);
 
     const d2 = evaluateRoleAction(
       { role: 'lead', toolName: 'pwsh', args: { command: 'echo `git diff`' } },
-      DEFAULT_CONFIG,
+      teamConfig,
     );
     assert.equal(d2.allowed, false);
   });

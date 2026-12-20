@@ -63,7 +63,7 @@ describe('config-loader', () => {
       const res = loadGateConfig(dir);
       assert.equal(res.source, 'default');
       assert.equal(res.errors.length, 0);
-      assert.equal(res.config.mode, 'team');
+      assert.equal(res.config.mode, 'solo');
       assert.equal(res.config.projectVersion, '1.2.3');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

@@ -13,7 +13,7 @@
     "mode": {
       "type": "string",
       "enum": ["team", "solo"],
-      "default": "team"
+      "default": "solo"
     },
     "projectVersion": {
       "type": "string",
