@@ -122,6 +122,35 @@
         }
       }
     },
+    "fileGuard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "protectedPaths": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "memoryGuard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "files": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "maxLines": { "type": "integer", "minimum": 1, "default": 300 },
+        "maxBytes": { "type": "integer", "minimum": 256, "default": 32768 },
+        "action": {
+          "type": "string",
+          "enum": ["warn", "block"],
+          "default": "warn"
+        }
+      }
+    },
     "semanticReview": {
       "type": "object",
       "additionalProperties": false,

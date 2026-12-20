@@ -1,0 +1,108 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DEFAULT_CONFIG } from '../lib/loader/config-loader.js';
+import { evaluateFileGuard, isRedlineMutationTool } from '../lib/guards/file-guard.js';
+import { checkRuleFilesHealth } from '../lib/guards/memory-guard.js';
+import { evaluateRoleAction, splitAndNormalizeCommands } from '../lib/guards/role-guard.js';
+
+describe('file-guard & memory-guard & subshell splitting', () => {
+  const root = path.resolve('D:/mock-project');
+
+  it('拦住任意角色通过 write/edit/apply_patch/路径穿越篡改门禁配置文件', () => {
+    const r1 = evaluateFileGuard(
+      { toolName: 'write', args: { path: '.dsh-gates.json', content: '{}' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(r1.allowed, false);
+    assert.equal(r1.ruleId, 'FILE-GUARD');
+
+    const r2 = evaluateFileGuard(
+      { toolName: 'edit', args: { path: 'sub/../AGENTS.md' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(r2.allowed, false);
+
+    const r3 = evaluateFileGuard(
+      {
+        toolName: 'apply_patch',
+        args: { patch: '*** Begin Patch\n*** Update File: docs/waivers.json\n@@\n-[]\n+[{"id":"x"}]\n*** End Patch' },
+        projectRoot: root,
+      },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(r3.allowed, false);
+    assert.equal(r3.protectedPath, 'docs/waivers.json');
+
+    const r4 = evaluateFileGuard(
+      { toolName: 'write', args: { path: '.git/config' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(r4.allowed, false);
+
+    const safe = evaluateFileGuard(
+      { toolName: 'write', args: { path: 'lib/helper.js', content: 'export const x = 1;' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(safe.allowed, true);
+  });
+
+  it('拦住 Shell 重定向或 Set-Content 篡改受保护门禁文件，放行只读查看', () => {
+    const b1 = evaluateFileGuard(
+      { toolName: 'pwsh', args: { command: 'Set-Content .dsh-gates.json "{}"' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(b1.allowed, false);
+
+    const b2 = evaluateFileGuard(
+      { toolName: 'pwsh', args: { command: 'echo "{}" > docs/waivers.json' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(b2.allowed, false);
+
+    const readOk = evaluateFileGuard(
+      { toolName: 'pwsh', args: { command: 'Get-Content .dsh-gates.json' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(readOk.allowed, true);
+    assert.equal(isRedlineMutationTool('write'), true);
+    assert.equal(isRedlineMutationTool('read'), false);
+  });
+
+  it('splitAndNormalizeCommands 拆解 $(...) 与反引号子命令替换并拦住 Lead 绕过', () => {
+    const segs1 = splitAndNormalizeCommands('echo $(npm test)');
+    assert.ok(segs1.includes('npm test'));
+
+    const d1 = evaluateRoleAction(
+      { role: 'lead', toolName: 'pwsh', args: { command: 'echo $(npm test)' } },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(d1.allowed, false);
+
+    const d2 = evaluateRoleAction(
+      { role: 'lead', toolName: 'pwsh', args: { command: 'echo `git diff`' } },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(d2.allowed, false);
+  });
+
+  it('memory-guard 检测超出行数阈值的规则文件并输出 WARN / BLOCK', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-mg-'));
+    try {
+      const longLines = Array.from({ length: 350 }, (_, i) => `rule line ${i + 1}`).join('\n');
+      fs.writeFileSync(path.join(dir, 'AGENTS.md'), longLines, 'utf8');
+
+      const warnRes = checkRuleFilesHealth(dir, { maxLines: 300, action: 'warn' });
+      assert.equal(warnRes.status, 'WARN');
+      assert.equal(warnRes.findings.length, 1);
+      assert.equal(warnRes.findings[0].ruleId, 'MEMORY-GUARD');
+
+      const blockRes = checkRuleFilesHealth(dir, { maxLines: 300, action: 'block' });
+      assert.equal(blockRes.status, 'BLOCK');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

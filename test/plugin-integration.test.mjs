@@ -213,7 +213,25 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       assert.deepEqual(childRun.decision, { kind: 'allow' });
       assert.equal(childRun.nextCalls, 1);
 
-      // 5) 畸形 exec / 评估异常不破坏契约，仍调用 next() 返回合法决策
+      // 4b) 门禁自保护（FILE-GUARD）：子代理修改 .dsh-gates.json 被拒，修改业务文件 lib/helper.js 放行
+      const childTamperGate = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'write',
+        arguments: Object.freeze({ path: '.dsh-gates.json', content: '{}' }),
+        agent: childAgent,
+      });
+      assert.equal(childTamperGate.decision.kind, 'deny');
+      assert.ok(childTamperGate.decision.reason.includes('FILE-GUARD'));
+      assert.equal(childTamperGate.nextCalls, 0);
+
+      const childNormalWrite = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'write',
+        arguments: Object.freeze({ path: 'lib/helper.js', content: 'export const x = 1;\n' }),
+        agent: childAgent,
+      });
+      assert.deepEqual(childNormalWrite.decision, { kind: 'allow' });
+      assert.equal(childNormalWrite.nextCalls, 1);
+
+      // 5) 畸形 exec / 评估异常：未知/只读工具 fail-open，红线写工具 fail-closed
       const malformedRun = await host.rootCtx.waterfall('tools/pre-execute', {
         get name() {
           throw new Error('simulated exec getter failure');
@@ -222,6 +240,17 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       });
       assert.deepEqual(malformedRun.decision, { kind: 'allow' });
       assert.equal(malformedRun.nextCalls, 1);
+
+      const malformedWriteRun = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'write',
+        get arguments() {
+          throw new Error('simulated args getter failure');
+        },
+        agent: childAgent,
+      });
+      assert.equal(malformedWriteRun.decision.kind, 'deny');
+      assert.ok(malformedWriteRun.decision.reason.includes('Fail-Closed'));
+      assert.equal(malformedWriteRun.nextCalls, 0);
 
       // 6) 不吞掉 next() 自身抛出的错误
       await assert.rejects(
@@ -235,6 +264,15 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
           ),
         /downstream next boom/,
       );
+
+      // 7) hardgate_verify 返回结构化 gitMeta 与 memoryGuard（非 git 临时目录为 WARN 而非 BLOCK）
+      const verifyTool = host.registeredTools.get('hardgate_verify');
+      const verifyRes = await verifyTool.execute({});
+      assert.equal(verifyRes.verdict, 'WARN');
+      assert.ok(verifyRes.checks.memoryGuard);
+      assert.equal(verifyRes.checks.memoryGuard.status, 'PASS');
+      assert.equal(verifyRes.gitMeta.isGitRepo, false);
+      assert.equal(verifyRes.gitMeta.commitSha, null);
 
       // 插件卸载后：工具与 root 监听器全部清理干净
       host.pluginCtx.dispose();
