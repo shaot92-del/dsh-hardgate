@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +11,7 @@ const ROOT_SYMBOL = Symbol.for('cordis.root');
 /**
  * 构造贴近 DSH 0.3.0-rc.4（Cordis 4.2 + dsh-scope）的模拟宿主上下文：
  * - rootCtx 与 pluginCtx 是不同对象（模拟兄弟作用域隔离）
- * - 事件只在 rootCtx 上派发，验证插件是否真的通过 Symbol.for('cordis.root') 挂载成功
+ * - 支持 agent/created 事件派发与真实的 tools/pre-execute async waterfall 调度
  */
 function createMockCordisHost() {
   const rootListeners = new Map();
@@ -35,6 +36,28 @@ function createMockCordisHost() {
       const set = rootListeners.get(event);
       if (!set) return [];
       return [...set].map((fn) => fn(payload));
+    },
+    /**
+     * 模拟 DSH 0.3.0-rc.4 tools/pre-execute waterfall：
+     * 依次调用 (exec, next)，末尾由 defaultNext 返回 { kind: 'allow' }。
+     */
+    async waterfall(event, exec, defaultNext) {
+      const listeners = [...(rootListeners.get(event) || [])];
+      let nextCalls = 0;
+      const terminalNext = async () => {
+        nextCalls++;
+        if (typeof defaultNext === 'function') return defaultNext();
+        return { kind: 'allow' };
+      };
+
+      const dispatch = (index) => {
+        if (index >= listeners.length) return terminalNext();
+        const fn = listeners[index];
+        return fn(exec, () => dispatch(index + 1));
+      };
+
+      const decision = await dispatch(0);
+      return { decision, nextCalls };
     },
   };
 
@@ -65,7 +88,7 @@ function createMockCordisHost() {
 }
 
 describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
-  it('跨作用域挂 root 监听，对 Lead 执行 tools.restrict（含瞬时失败重试），放行 worker-*，并在 dispose 时彻底清理', async () => {
+  it('跨作用域挂 root 监听，对真实 Lead 执行 tools.restrict（含重试），放行裸 UUID 子代理，并在 waterfall 中返回合法 PreToolDecision', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-plug-'));
     try {
       const host = createMockCordisHost();
@@ -78,72 +101,146 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       assert.ok(host.registeredTools.has('hardgate_status'));
       assert.ok(host.registeredTools.has('hardgate_verify'));
 
-      // 模拟 Lead 会话创建：首次 restrict 瞬时抛错，第二次重试成功
+      // 模拟真实 Lead 会话创建（裸 UUID，无 parentSession）：首次 restrict 瞬时抛错，第二次重试成功
+      const leadId = randomUUID();
       let leadRestrictCalls = 0;
       let leadDenyReceived = null;
       let leadLiftCalled = false;
       const leadEffects = [];
-      host.rootCtx.emit('agent/created', {
-        agent: {
-          id: 'session-main-lead-01',
-          ctx: {
-            tools: {
-              restrict(opts) {
-                leadRestrictCalls++;
-                if (leadRestrictCalls === 1) throw new Error('transient registry busy');
-                leadDenyReceived = opts.deny;
-                return () => {
-                  leadLiftCalled = true;
-                };
-              },
-            },
-            effect(fn) {
-              leadEffects.push(fn());
+      const leadAgent = {
+        id: leadId,
+        session: { id: leadId, header: { origin: 'user', delegationDepth: 0 } },
+        options: { subagentDepth: 0 },
+        ctx: {
+          tools: {
+            restrict(opts) {
+              leadRestrictCalls++;
+              if (leadRestrictCalls === 1) throw new Error('transient registry busy');
+              leadDenyReceived = opts.deny;
+              return () => {
+                leadLiftCalled = true;
+              };
             },
           },
+          effect(fn) {
+            leadEffects.push(fn());
+          },
         },
-      });
+      };
+      host.rootCtx.emit('agent/created', { agent: leadAgent });
 
       assert.equal(leadRestrictCalls, 2);
-      assert.ok(Array.isArray(leadDenyReceived) && leadDenyReceived.includes('write_file'));
+      assert.ok(Array.isArray(leadDenyReceived));
+      assert.ok(leadDenyReceived.includes('write'));
+      assert.ok(leadDenyReceived.includes('edit'));
+      assert.ok(leadDenyReceived.includes('apply_patch'));
+      assert.ok(leadDenyReceived.includes('sh_write'));
+      assert.ok(leadDenyReceived.includes('sh_run'));
+      assert.equal(leadDenyReceived.includes('write_file'), false);
+      assert.equal(leadDenyReceived.includes('edit_file'), false);
+      assert.equal(leadDenyReceived.includes('pwsh'), false);
       assert.equal(leadEffects.length, 1);
 
-      // 模拟 worker-* 子代理会话创建：不应被 restrict
-      let workerRestrictCalled = false;
-      host.rootCtx.emit('agent/created', {
-        agent: {
-          id: 'worker-coder-99aabb',
-          ctx: {
-            tools: {
-              restrict() {
-                workerRestrictCalled = true;
-                return () => {};
-              },
+      // 模拟真实 rc.4 本地子代理创建（裸 UUID + session.header + options.subagentDepth）：不应被 restrict
+      const childId = randomUUID();
+      let childRestrictCalled = false;
+      const childAgent = {
+        id: childId,
+        session: {
+          id: childId,
+          header: { parentSession: leadId, origin: 'subagent', delegationDepth: 1 },
+        },
+        options: { subagentDepth: 1 },
+        ctx: {
+          tools: {
+            restrict() {
+              childRestrictCalled = true;
+              return () => {};
             },
           },
         },
-      });
-      assert.equal(workerRestrictCalled, false);
+      };
+      host.rootCtx.emit('agent/created', { agent: childAgent });
+      assert.equal(childRestrictCalled, false);
 
-      // 查询 hardgate_status 验证诊断信息真实准确
-      const status = await host.registeredTools.get('hardgate_status').execute({});
+      // 查询 hardgate_status 验证诊断信息与渲染摘要真实准确
+      const statusTool = host.registeredTools.get('hardgate_status');
+      const status = await statusTool.execute({});
       assert.equal(status.agentListenerCtx, 'root');
       assert.equal(status.restrictedSessions, 1);
       assert.equal(status.restrictBroken, false);
+      assert.deepEqual(status.lastAppliedDenyTools, leadDenyReceived);
+      const renderedText = statusTool.output.render({}, status)[0].text;
+      assert.ok(renderedText.includes('restrictBroken=false'));
+      assert.ok(renderedText.includes('lastAppliedDenyTools=[write,edit,apply_patch,sh_write,sh_run]'));
 
-      // 可选 pre-execute 钩子拦截 Lead 越权命令
-      const preRes = host.rootCtx.emit('tools/pre-execute', {
-        sessionId: 'session-main-lead-01',
-        toolName: 'bash',
-        args: { command: 'npm test' },
+      // 1) Lead 只读命令放行：调用 next() 恰好 1 次，返回 { kind: 'allow' }
+      const allowRun = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'pwsh',
+        arguments: Object.freeze({ command: 'git status' }),
+        agent: leadAgent,
       });
-      assert.equal(preRes[0].block, true);
-      assert.equal(preRes[0].ruleId, 'LR-01');
+      assert.deepEqual(allowRun.decision, { kind: 'allow' });
+      assert.equal(allowRun.nextCalls, 1);
+
+      // 2) Lead 跑测被拒：返回 { kind: 'deny', reason } 且不调用 next()
+      const denyCmdRun = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'pwsh',
+        arguments: Object.freeze({ command: 'npm test' }),
+        agent: leadAgent,
+      });
+      assert.equal(denyCmdRun.decision.kind, 'deny');
+      assert.ok(denyCmdRun.decision.reason.includes('LR-01'));
+      assert.equal(denyCmdRun.decision.block, undefined);
+      assert.equal(denyCmdRun.nextCalls, 0);
+
+      // 3) Lead 被禁工具名被拒（write）：返回 { kind: 'deny' } 且不调用 next()
+      const denyToolRun = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'write',
+        arguments: Object.freeze({ path: 'README.md', content: 'x' }),
+        agent: leadAgent,
+      });
+      assert.equal(denyToolRun.decision.kind, 'deny');
+      assert.ok(denyToolRun.decision.reason.includes('LR-01'));
+      assert.equal(denyToolRun.nextCalls, 0);
+
+      // 4) 裸 UUID 子代理运行 pwsh npm test 放行，next() 被调用 1 次
+      const childRun = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'pwsh',
+        arguments: Object.freeze({ command: 'npm test' }),
+        agent: childAgent,
+      });
+      assert.deepEqual(childRun.decision, { kind: 'allow' });
+      assert.equal(childRun.nextCalls, 1);
+
+      // 5) 畸形 exec / 评估异常不破坏契约，仍调用 next() 返回合法决策
+      const malformedRun = await host.rootCtx.waterfall('tools/pre-execute', {
+        get name() {
+          throw new Error('simulated exec getter failure');
+        },
+        agent: leadAgent,
+      });
+      assert.deepEqual(malformedRun.decision, { kind: 'allow' });
+      assert.equal(malformedRun.nextCalls, 1);
+
+      // 6) 不吞掉 next() 自身抛出的错误
+      await assert.rejects(
+        () =>
+          host.rootCtx.waterfall(
+            'tools/pre-execute',
+            { name: 'read', arguments: Object.freeze({ path: 'README.md' }), agent: leadAgent },
+            async () => {
+              throw new Error('downstream next boom');
+            },
+          ),
+        /downstream next boom/,
+      );
 
       // 插件卸载后：工具与 root 监听器全部清理干净
       host.pluginCtx.dispose();
       assert.equal(host.registeredTools.size, 0);
       assert.equal(host.rootListeners.get('agent/created').size, 0);
+      assert.equal(host.rootListeners.get('tools/pre-execute').size, 0);
 
       // 会话结束时 lift 释放
       leadEffects[0]();
@@ -159,8 +256,9 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       const host = createMockCordisHost();
       apply(host.pluginCtx, { projectRoot: dir, mode: 'team' });
 
+      const mainId = randomUUID();
       host.rootCtx.emit('agent/created', {
-        agent: { id: 'session-main-no-restrict', ctx: { tools: {} } },
+        agent: { id: mainId, session: { id: mainId }, ctx: { tools: {} } },
       });
 
       const status = await host.registeredTools.get('hardgate_status').execute({});

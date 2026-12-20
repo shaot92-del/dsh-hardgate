@@ -15,7 +15,7 @@
         mode: 'auto'
         # 当宿主会话未显式带 role 字段时，按 session/agent ID 正则判定子代理
         subagentIdPattern: '^(worker|coder|tester|reviewer|subagent)[-_]'
-        # 是否启用可选的 pre-execute / post-result 探测钩子（仅宿主支持时生效，不支持如实报告）
+        # 是否启用可选的 pre-execute 探测钩子（仅宿主支持时生效，不支持如实报告）
         enableOptionalHooks: true
         # 默认报告落盘相对路径（相对 projectRoot）；留空则仅返回 JSON 不落盘
         reportPath: ''

@@ -37,17 +37,23 @@ node bin/dsh-hardgate.mjs check-diff --root /path/to/your-repo
 
 本包零外部依赖，直接提供标准 `cordis.patch.yml`（含 `inject: ['tools']`）与 `package.json` 的 `dsh.bundle.patch` 声明：
 
-1. 将本目录以本地路径依赖方式加入你的 DSH profile（例如 `file:D:/dsh_hardgate`）。
-2. 在 profile 的 `cordis.patch.yml` 中按 `id: hardgate` 覆盖 `projectRoot` 与 `mode`（`auto` / `team` / `solo`）：
+1. 在你的 DSH profile 的 `package.json` 中加入本地依赖 `"dsh-hardgate": "file:D:/dsh_hardgate"`，并将 `"dsh-hardgate"` 加入 `dsh.profile.bundles`（使 DSH 加载包内 `cordis.patch.yml` 的插入行）；在 `node_modules` 下创建指向本目录的 Junction（或执行依赖安装）。
+2. 在 profile 的 `cordis.patch.yml` 顶层按 `id: hardgate` 整块覆盖 `config`（不写 `inject`，沿用包内补丁声明）：
 
 ```yaml
 - id: hardgate
+  name: dsh-hardgate
   config:
     projectRoot: 'D:/your-project'
-    mode: 'auto'
+    mode: 'team'
+    subagentIdPattern: '^(worker|coder|tester|reviewer|subagent)[-_]'
+    enableOptionalHooks: true
+    reportPath: ''
 ```
 
-3. 重启 DSH Host 后，在对话中调用 `hardgate_status` 确认 `agentListenerCtx: "root"` 即表示跨作用域会话隔离已就绪。
+3. 重启 DSH Host 后，在对话中调用 `hardgate_status`，确认 `agent/created 监听=root`、`restrictBroken=false`、`可选 pre-execute 钩子=root` 即表示双层隔离已就绪。
+
+> **DSH `0.3.0-rc.4` 双层隔离说明**：DSH 原生 `actx.tools.restrict` 负责隐藏全局继承的写入工具（`write`、`edit`、`apply_patch`），但不会遮蔽由其他插件直接注册在会话 `own layer` 的工具（如作业板的 `sh_write`、`sh_run`）。保持 `enableOptionalHooks: true` 即可通过 `tools/pre-execute` waterfall 在执行前统一拦截 `own layer` 禁调工具及 `pwsh` 禁令（如 `npm test`、`git diff`），同时正常放行只读命令和本地子代理。
 
 ### DSH 内置工具一览
 
