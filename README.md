@@ -56,6 +56,8 @@ node bin/dsh-hardgate.mjs check-diff --root /path/to/your-repo
 > **DSH `0.3.0-rc.4` 双层隔离说明**：DSH 原生 `actx.tools.restrict` 负责隐藏全局继承的写入工具（`write`、`edit`、`apply_patch`），但不会遮蔽由其他插件直接注册在会话 `own layer` 的工具（如作业板的 `sh_write`、`sh_run`）。保持 `enableOptionalHooks: true` 即可通过 `tools/pre-execute` waterfall 在执行前统一拦截 `own layer` 禁调工具及 `pwsh` 禁令（如 `npm test`、`node --test`），同时正常放行 `git status` / `git diff` 等只读命令和本地子代理。
 >
 > **安全边界说明**：`team` 模式下主控默认保留 `pwsh` 用于只读检查（`git status` / `git diff` 等），`pre-execute` 通过命令黑名单与 `FILE-GUARD` 拦住常见写/改/删命令，但它不是操作系统级进程沙箱；如需对主控彻底禁用终端，可在 `.dsh-gates.json` 中把 `pwsh` 加入 `roles.lead.denyTools`。
+>
+> **人类弹窗审批说明（两档 FILE-GUARD）**：`.git`、`cordis.patch.yml`、`.dsh/audit.jsonl` 属于永不放开的硬底线（始终 `deny`）；`.dsh-gates.json`、`AGENTS.md`、`docs/waivers.json` 在主对话通过 `write`/`edit`/`apply_patch` 修改时默认触发 DSH 原生一次性审批弹窗（`ask`，仅“允许一次 / 拒绝”，无“始终允许”），批准后自动记入 `.dsh/audit.jsonl` 并在体检报告中标注 `HUMAN_OVERRIDE ×N`；本地子代理修改规则文件始终 `deny` 并提示交回主对话向用户申请。
 
 ### DSH 内置工具一览
 

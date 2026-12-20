@@ -137,7 +137,20 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean", "default": true },
+        "humanApproval": {
+          "type": "string",
+          "enum": ["ask", "deny"],
+          "default": "ask"
+        },
         "protectedPaths": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "approvablePaths": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "immutablePaths": {
           "type": "array",
           "items": { "type": "string" }
         }

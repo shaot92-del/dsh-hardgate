@@ -374,15 +374,35 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       assert.deepEqual(testOk.decision, { kind: 'allow' });
       assert.equal(testOk.nextCalls, 1);
 
-      // solo 模式下 FILE-GUARD 门禁自保护依然硬拦（使用真实 file_path）
-      const tamperDenied = await host.rootCtx.waterfall('tools/pre-execute', {
+      // solo 模式下两档 FILE-GUARD：
+      // 1) 修改可审批规则文件（.dsh-gates.json）触发 DSH 原生 ask 一次性弹窗；
+      const askRuleEdit = await host.rootCtx.waterfall('tools/pre-execute', {
         name: 'write',
         arguments: Object.freeze({ file_path: path.join(dir, '.dsh-gates.json'), content: '{}' }),
         agent: soloAgent,
       });
-      assert.equal(tamperDenied.decision.kind, 'deny');
-      assert.ok(tamperDenied.decision.reason.includes('FILE-GUARD'));
-      assert.equal(tamperDenied.nextCalls, 0);
+      assert.equal(askRuleEdit.decision.kind, 'ask');
+      assert.ok(askRuleEdit.decision.reason.includes('FILE-GUARD'));
+      assert.ok(askRuleEdit.decision.displayReason && askRuleEdit.decision.displayReason['zh-CN'].includes('.dsh-gates.json'));
+      assert.equal(askRuleEdit.nextCalls, 0);
+
+      // 2) 修改不可审批硬底线（cordis.patch.yml、.dsh/audit.jsonl）始终硬 deny
+      const tamperImmutable = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'write',
+        arguments: Object.freeze({ file_path: path.join(dir, 'cordis.patch.yml'), content: 'x' }),
+        agent: soloAgent,
+      });
+      assert.equal(tamperImmutable.decision.kind, 'deny');
+      assert.ok(tamperImmutable.decision.reason.includes('FILE-GUARD'));
+      assert.equal(tamperImmutable.nextCalls, 0);
+
+      const tamperAuditLog = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'write',
+        arguments: Object.freeze({ file_path: path.join(dir, '.dsh', 'audit.jsonl'), content: '' }),
+        agent: soloAgent,
+      });
+      assert.equal(tamperAuditLog.decision.kind, 'deny');
+      assert.equal(tamperAuditLog.nextCalls, 0);
 
       host.pluginCtx.dispose();
     } finally {
@@ -444,6 +464,90 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       assert.equal(verifyRes.verdict, 'BLOCK');
       assert.ok(verifyRes.blockingReasons.some((r) => r.includes('TAMPER_DETECTED')));
       assert.ok(verifyRes.blockingReasons.some((r) => r.includes('LR-07')));
+
+      host.pluginCtx.dispose();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Part 2 人类弹窗审批闭环：批准后写 .dsh/audit.jsonl、标 HUMAN_OVERRIDE ×1 且刷新基线；拒绝后外部篡改仍报 TAMPER_DETECTED', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-ask-flow-'));
+    const env = { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(dir) };
+    const runGit = (args) => {
+      const r = spawnSync('git', args, { cwd: dir, env, encoding: 'utf8', timeout: 15000 });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    try {
+      runGit(['init']);
+      fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# Rules v1\n', 'utf8');
+      runGit(['add', '.']);
+      runGit(['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init']);
+
+      const host = createMockCordisHost();
+      apply(host.pluginCtx, { projectRoot: dir });
+
+      const mainId = randomUUID();
+      const mainAgent = {
+        id: mainId,
+        session: { id: mainId, header: { origin: 'user', delegationDepth: 0 } },
+        options: { subagentDepth: 0 },
+        ctx: { tools: { restrict: () => () => {} } },
+      };
+      const subId = randomUUID();
+      const subAgent = {
+        id: subId,
+        session: { id: subId, header: { parentSession: mainId, origin: 'subagent', delegationDepth: 1 } },
+        options: { subagentDepth: 1 },
+        ctx: { tools: { restrict: () => () => {} } },
+      };
+
+      // 1) 本地子代理改 AGENTS.md 直接 deny（不走 ask，避免 DSH approvalPolicy='never' 误报）
+      const subDenied = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'edit',
+        arguments: Object.freeze({ file_path: path.join(dir, 'AGENTS.md'), old_string: 'v1', new_string: 'v2' }),
+        agent: subAgent,
+      });
+      assert.equal(subDenied.decision.kind, 'deny');
+      assert.ok(subDenied.decision.reason.includes('子代理'));
+
+      // 2) 主对话改 AGENTS.md 返回原生 ask；模拟用户点“允许一次”后文件写入落地
+      const ask1 = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'write',
+        arguments: Object.freeze({ file_path: path.join(dir, 'AGENTS.md'), content: '# Rules v2\n' }),
+        agent: mainAgent,
+      });
+      assert.equal(ask1.decision.kind, 'ask');
+      fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# Rules v2\n', 'utf8');
+
+      // 3) 体检与状态查询：核销本次人工审批，记入 .dsh/audit.jsonl，标注 HUMAN_OVERRIDE ×1 且不误报 TAMPER_DETECTED
+      const verifyTool = host.registeredTools.get('hardgate_verify');
+      const v1 = await verifyTool.execute({});
+      assert.equal(v1.verdict, 'PASS');
+      assert.equal(v1.humanOverrides.count, 1);
+      assert.equal(v1.humanOverrides.badge, 'HUMAN_OVERRIDE ×1');
+      const rendered = verifyTool.output.render({}, v1)[0].text;
+      assert.ok(rendered.includes('HUMAN_OVERRIDE ×1'));
+      assert.equal(fs.existsSync(path.join(dir, '.dsh', 'audit.jsonl')), true);
+
+      // 4) 再次发起 ask 但用户点“拒绝”（文件未变化），下一次普通工具调用清掉过期待核销项；随后外部篡改仍报 TAMPER_DETECTED
+      const ask2 = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'write',
+        arguments: Object.freeze({ file_path: path.join(dir, 'AGENTS.md'), content: '# Rules v3\n' }),
+        agent: mainAgent,
+      });
+      assert.equal(ask2.decision.kind, 'ask');
+      await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'read',
+        arguments: Object.freeze({ file_path: path.join(dir, 'AGENTS.md') }),
+        agent: mainAgent,
+      });
+      // 模拟外部进程绕过门禁偷改 AGENTS.md
+      fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# Tampered\n', 'utf8');
+      const v2 = await verifyTool.execute({});
+      assert.equal(v2.verdict, 'BLOCK');
+      assert.ok(v2.blockingReasons.some((r) => r.includes('TAMPER_DETECTED')));
+      assert.equal(v2.humanOverrides.count, 1);
 
       host.pluginCtx.dispose();
     } finally {
