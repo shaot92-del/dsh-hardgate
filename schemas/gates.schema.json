@@ -68,6 +68,11 @@
           "type": "string",
           "enum": ["block", "warn"],
           "default": "block"
+        },
+        "nonCredentialAction": {
+          "type": "string",
+          "enum": ["warn", "block"],
+          "default": "warn"
         }
       }
     },
@@ -76,6 +81,11 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean", "default": true },
+        "action": {
+          "type": "string",
+          "enum": ["warn", "block"],
+          "default": "warn"
+        },
         "scanFiles": {
           "type": "array",
           "items": { "type": "string" }

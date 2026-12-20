@@ -53,7 +53,9 @@ node bin/dsh-hardgate.mjs check-diff --root /path/to/your-repo
 
 3. 重启 DSH Host 后，在对话中调用 `hardgate_status`，确认 `agent/created 监听=root`、`restrictBroken=false`、`可选 pre-execute 钩子=root` 即表示双层隔离已就绪。
 
-> **DSH `0.3.0-rc.4` 双层隔离说明**：DSH 原生 `actx.tools.restrict` 负责隐藏全局继承的写入工具（`write`、`edit`、`apply_patch`），但不会遮蔽由其他插件直接注册在会话 `own layer` 的工具（如作业板的 `sh_write`、`sh_run`）。保持 `enableOptionalHooks: true` 即可通过 `tools/pre-execute` waterfall 在执行前统一拦截 `own layer` 禁调工具及 `pwsh` 禁令（如 `npm test`、`git diff`），同时正常放行只读命令和本地子代理。
+> **DSH `0.3.0-rc.4` 双层隔离说明**：DSH 原生 `actx.tools.restrict` 负责隐藏全局继承的写入工具（`write`、`edit`、`apply_patch`），但不会遮蔽由其他插件直接注册在会话 `own layer` 的工具（如作业板的 `sh_write`、`sh_run`）。保持 `enableOptionalHooks: true` 即可通过 `tools/pre-execute` waterfall 在执行前统一拦截 `own layer` 禁调工具及 `pwsh` 禁令（如 `npm test`、`node --test`），同时正常放行 `git status` / `git diff` 等只读命令和本地子代理。
+>
+> **安全边界说明**：`team` 模式下主控默认保留 `pwsh` 用于只读检查（`git status` / `git diff` 等），`pre-execute` 通过命令黑名单与 `FILE-GUARD` 拦住常见写/改/删命令，但它不是操作系统级进程沙箱；如需对主控彻底禁用终端，可在 `.dsh-gates.json` 中把 `pwsh` 加入 `roles.lead.denyTools`。
 
 ### DSH 内置工具一览
 

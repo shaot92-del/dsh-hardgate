@@ -135,13 +135,32 @@ describe('role-resolver & role-guard (LR-01)', () => {
       { role: 'lead', toolName: 'pwsh', args: { command: 'git -C D:/repo diff --stat' } },
       teamConfig,
     );
-    assert.equal(bypass2.allowed, false);
+    assert.equal(bypass2.allowed, true);
+
+    const customDenyDiff = {
+      ...teamConfig,
+      roles: { lead: { ...teamConfig.roles.lead, denyCommands: [...teamConfig.roles.lead.denyCommands, 'git diff'] } },
+    };
+    assert.equal(
+      evaluateRoleAction({ role: 'lead', toolName: 'pwsh', args: { command: 'git -C D:/repo diff --stat' } }, customDenyDiff).allowed,
+      false,
+    );
 
     const bypass3 = evaluateRoleAction(
       { role: 'lead', toolName: 'pwsh', args: { command: 'cmd /c "npm run gate"' } },
       teamConfig,
     );
     assert.equal(bypass3.allowed, false);
+
+    // 换行符与单 & 拼接绕过同样拦截
+    assert.equal(
+      evaluateRoleAction({ role: 'lead', toolName: 'pwsh', args: { command: 'echo ok\nnpm test' } }, teamConfig).allowed,
+      false,
+    );
+    assert.equal(
+      evaluateRoleAction({ role: 'lead', toolName: 'pwsh', args: { command: 'echo ok & vitest run' } }, teamConfig).allowed,
+      false,
+    );
 
     const safeRead = evaluateRoleAction(
       { role: 'lead', toolName: 'read', args: { path: 'README.md' } },

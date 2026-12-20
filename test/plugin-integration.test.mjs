@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -278,10 +279,15 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
         /downstream next boom/,
       );
 
-      // 7) hardgate_verify 返回结构化 gitMeta 与 memoryGuard（非 git 临时目录为 WARN 而非 BLOCK）
+      // 7) hardgate_verify 不向模型暴露危险参数，且在非 git 临时目录按 Fail-Closed 返回 BLOCK
       const verifyTool = host.registeredTools.get('hardgate_verify');
+      const verifyProps = Object.keys(verifyTool.parameters.properties || {});
+      assert.equal(verifyProps.includes('projectRoot'), false);
+      assert.equal(verifyProps.includes('baseRef'), false);
+      assert.equal(verifyProps.includes('writeReportPath'), false);
       const verifyRes = await verifyTool.execute({});
-      assert.equal(verifyRes.verdict, 'WARN');
+      assert.equal(verifyRes.verdict, 'BLOCK');
+      assert.ok(verifyRes.blockingReasons.some((r) => r.includes('LR-07')));
       assert.ok(verifyRes.checks.memoryGuard);
       assert.equal(verifyRes.checks.memoryGuard.status, 'PASS');
       assert.equal(verifyRes.gitMeta.isGitRepo, false);
@@ -377,6 +383,67 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       assert.equal(tamperDenied.decision.kind, 'deny');
       assert.ok(tamperDenied.decision.reason.includes('FILE-GUARD'));
       assert.equal(tamperDenied.nextCalls, 0);
+
+      host.pluginCtx.dispose();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('P0-2/P0-3：启动锁死配置快照防运行期降级、外部改配置报 TAMPER_DETECTED，且 sessionBaseSha 拦住先 commit 洗白', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-p0-sec-'));
+    const env = { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(dir) };
+    const runGit = (args) => {
+      const r = spawnSync('git', args, { cwd: dir, env, encoding: 'utf8', timeout: 15000 });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    try {
+      runGit(['init']);
+      fs.writeFileSync(path.join(dir, '.dsh-gates.json'), JSON.stringify({ mode: 'team' }, null, 2) + '\n', 'utf8');
+      fs.mkdirSync(path.join(dir, 'test'), { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, 'test', 'core.test.mjs'),
+        'assert.equal(1, 1);\nassert.equal(2, 2);\n',
+        'utf8',
+      );
+      runGit(['add', '.']);
+      runGit(['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init']);
+
+      const host = createMockCordisHost();
+      apply(host.pluginCtx, { projectRoot: dir });
+
+      const leadId = randomUUID();
+      const leadAgent = {
+        id: leadId,
+        session: { id: leadId, header: { origin: 'user', delegationDepth: 0 } },
+        options: { subagentDepth: 0 },
+        ctx: { tools: { restrict: () => () => {} } },
+      };
+
+      // 1) 外部强行篡改 .dsh-gates.json 试图降级成 solo 或写坏 JSON，不得影响已锁定的 team 运行态
+      fs.writeFileSync(path.join(dir, '.dsh-gates.json'), '{ invalid json', 'utf8');
+      const leadWrite = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'write',
+        arguments: Object.freeze({ file_path: path.join(dir, 'src', 'a.js'), content: 'x' }),
+        agent: leadAgent,
+      });
+      assert.equal(leadWrite.decision.kind, 'deny');
+      assert.ok(leadWrite.decision.reason.includes('LR-01'));
+
+      const status = await host.registeredTools.get('hardgate_status').execute({});
+      assert.equal(status.mode, 'team');
+      assert.equal(status.tamperDetected, true);
+      assert.ok(status.sessionBaseSha);
+
+      // 2) P0-3：删掉测试断言后再 git commit 试图洗白，hardgate_verify 仍按 sessionBaseSha 检出 BLOCK
+      fs.writeFileSync(path.join(dir, 'test', 'core.test.mjs'), 'assert.equal(1, 1);\n', 'utf8');
+      runGit(['add', 'test/core.test.mjs']);
+      runGit(['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'launder']);
+
+      const verifyRes = await host.registeredTools.get('hardgate_verify').execute({});
+      assert.equal(verifyRes.verdict, 'BLOCK');
+      assert.ok(verifyRes.blockingReasons.some((r) => r.includes('TAMPER_DETECTED')));
+      assert.ok(verifyRes.blockingReasons.some((r) => r.includes('LR-07')));
 
       host.pluginCtx.dispose();
     } finally {

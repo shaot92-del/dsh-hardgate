@@ -4,7 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_CONFIG } from '../lib/loader/config-loader.js';
-import { evaluateFileGuard, isRedlineMutationTool } from '../lib/guards/file-guard.js';
+import {
+  buildProtectedList,
+  detectProtectedFileTampering,
+  evaluateFileGuard,
+  isRedlineMutationTool,
+  snapshotProtectedFileHashes,
+} from '../lib/guards/file-guard.js';
 import { checkRuleFilesHealth } from '../lib/guards/memory-guard.js';
 import { evaluateRoleAction, splitAndNormalizeCommands } from '../lib/guards/role-guard.js';
 
@@ -131,10 +137,45 @@ describe('file-guard & memory-guard & subshell splitting', () => {
     assert.equal(d1.allowed, false);
 
     const d2 = evaluateRoleAction(
-      { role: 'lead', toolName: 'pwsh', args: { command: 'echo `git diff`' } },
+      { role: 'lead', toolName: 'pwsh', args: { command: 'echo `node --test`' } },
       teamConfig,
     );
     assert.equal(d2.allowed, false);
+  });
+
+  it('apply_patch Move to: 拦截、protectedPaths 并集与 SHA-256 篡改检测（P0-2）', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-fg-p02-'));
+    try {
+      // 1) apply_patch *** Move to: 命中受保护路径
+      const moveRes = evaluateFileGuard(
+        {
+          toolName: 'apply_patch',
+          args: { patch: '*** Begin Patch\n*** Update File: tmp.txt\n*** Move to: AGENTS.md\n*** End Patch' },
+          projectRoot: dir,
+        },
+        DEFAULT_CONFIG,
+      );
+      assert.equal(moveRes.allowed, false);
+      assert.equal(moveRes.ruleId, 'FILE-GUARD');
+
+      // 2) 用户配置 protectedPaths 只能与默认受保护路径取并集，不能删掉默认项
+      const customCfg = { ...DEFAULT_CONFIG, fileGuard: { enabled: true, protectedPaths: ['custom.lock'] } };
+      const list = buildProtectedList(customCfg);
+      assert.ok(list.includes('.dsh-gates.json'));
+      assert.ok(list.includes('cordis.patch.yml'));
+      assert.ok(list.includes('custom.lock'));
+
+      // 3) SHA-256 基线检测外部篡改
+      fs.writeFileSync(path.join(dir, '.dsh-gates.json'), '{"mode":"team"}\n', 'utf8');
+      const baseline = snapshotProtectedFileHashes(dir, DEFAULT_CONFIG);
+      assert.equal(detectProtectedFileTampering(dir, baseline).tampered, false);
+      fs.writeFileSync(path.join(dir, '.dsh-gates.json'), '{"mode":"solo"}\n', 'utf8');
+      const tamper = detectProtectedFileTampering(dir, baseline);
+      assert.equal(tamper.tampered, true);
+      assert.equal(tamper.findings[0].code, 'TAMPER_DETECTED');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('memory-guard 检测超出行数阈值的规则文件并输出 WARN / BLOCK', () => {
