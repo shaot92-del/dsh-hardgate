@@ -1,5 +1,7 @@
 # dsh-hardgate（铁走廊 / Iron Corridor）
 
+[![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
+
 > **给不会编程的人用的 AI 监工：AI 说做完了，它替你验收是不是真做完了。**
 > 一句话原则：**不让 AI 自己给自己判卷，也不让它改卷子的评分标准。**
 
@@ -88,3 +90,7 @@ node bin/dsh-hardgate.mjs check-diff --root /path/to/your-repo
 npm test
 npm run gate
 ```
+
+## 许可证与 deClauded
+
+本项目采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)：在 MIT 条款基础上，明确排除 Anthropic, PBC 及其关联方对项目内容的使用、训练、评测等权利（详见 [LICENSE](LICENSE) 第 2 节）。本项目符合 deClauded 的 **Bans Anthropic** 条件，并在 README 顶部展示其徽章。
