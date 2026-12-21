@@ -18,6 +18,7 @@ function createMockCordisHost() {
   const rootListeners = new Map();
   const pluginListeners = new Map();
   const registeredTools = new Map();
+  const registeredCommands = new Map();
   const effects = [];
 
   const addListener = (map, event, fn) => {
@@ -77,6 +78,12 @@ function createMockCordisHost() {
         return () => registeredTools.delete(def.name);
       },
     },
+    commands: {
+      register(def) {
+        registeredCommands.set(def.name, def);
+        return () => registeredCommands.delete(def.name);
+      },
+    },
     dispose() {
       while (effects.length > 0) {
         const d = effects.pop();
@@ -85,7 +92,7 @@ function createMockCordisHost() {
     },
   };
 
-  return { rootCtx, pluginCtx, rootListeners, registeredTools };
+  return { rootCtx, pluginCtx, rootListeners, registeredTools, registeredCommands };
 }
 
 describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
@@ -554,6 +561,107 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       assert.equal(v2.humanOverrides.count, 1);
 
       host.pluginCtx.dispose();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('per-session /hardgate command: default solo, /hardgate team only locks target session and /hardgate solo cleanly releases it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-cmd-'));
+    try {
+      const host = createMockCordisHost();
+      apply(host.pluginCtx, { projectRoot: dir });
+
+      const cmd = host.registeredCommands.get('hardgate');
+      assert.ok(cmd, '应注册 /hardgate 斜杠命令');
+
+      const makeAgent = (id) => {
+        const restricted = [];
+        let disposed = 0;
+        const agent = {
+          id,
+          ctx: {
+            tools: {
+              restrict(filter) {
+                restricted.push(filter);
+                return () => {
+                  disposed++;
+                };
+              },
+            },
+          },
+        };
+        return { agent, restricted, getDisposed: () => disposed };
+      };
+
+      const a = makeAgent('session-alpha');
+      const b = makeAgent('session-beta');
+      host.rootCtx.emit('agent/created', { agent: a.agent });
+      host.rootCtx.emit('agent/created', { agent: b.agent });
+
+      // 默认 solo：两个会话都不应被 restrict
+      assert.equal(a.restricted.length, 0);
+      assert.equal(b.restricted.length, 0);
+
+      // 仅对 session-alpha 敲 /hardgate team
+      const toTeam = await cmd.handler({ agent: a.agent, rawInput: 'team' });
+      assert.equal(toTeam.kind, 'success');
+      assert.equal(a.restricted.length, 1);
+      assert.ok(a.restricted[0].deny.includes('write'));
+      assert.equal(b.restricted.length, 0);
+
+      // pre-execute 在 session-alpha 拦 LR-01，但在 session-beta 放行
+      const blockedA = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'pwsh',
+        arguments: Object.freeze({ command: 'npm test' }),
+        agent: a.agent,
+      });
+      assert.equal(blockedA.decision.kind, 'deny');
+      assert.match(blockedA.decision.reason, /LR-01/);
+
+      const allowedB = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'pwsh',
+        arguments: Object.freeze({ command: 'npm test' }),
+        agent: b.agent,
+      });
+      assert.equal(allowedB.decision.kind, 'allow');
+
+      // hardgate_status 反映 activeTeamSessions=1 与 /hardgate 已注册
+      const statusTool = host.registeredTools.get('hardgate_status');
+      const st1 = await statusTool.execute({});
+      assert.equal(st1.mode, 'solo');
+      assert.equal(st1.activeTeamSessions, 1);
+      assert.equal(st1.commandRegistered, '/hardgate');
+
+      // 对 session-alpha 敲 /hardgate solo：立即解除 restrict，且 FILE-GUARD 依然生效
+      const toSolo = await cmd.handler({ agent: a.agent, rawInput: 'solo' });
+      assert.equal(toSolo.kind, 'success');
+      assert.equal(a.getDisposed(), 1);
+
+      const allowedAAgain = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'pwsh',
+        arguments: Object.freeze({ command: 'npm test' }),
+        agent: a.agent,
+      });
+      assert.equal(allowedAAgain.decision.kind, 'allow');
+
+      const askOnRule = await host.rootCtx.waterfall('tools/pre-execute', {
+        name: 'write',
+        arguments: Object.freeze({ file_path: path.join(dir, 'AGENTS.md'), content: '# test' }),
+        agent: a.agent,
+      });
+      assert.equal(askOnRule.decision.kind, 'ask');
+
+      // 状态查询与非法参数提示
+      const stCmd = await cmd.handler({ agent: a.agent, rawInput: 'status' });
+      assert.equal(stCmd.kind, 'success');
+      assert.match(stCmd.text, /当前对话模式：solo/);
+
+      const badCmd = await cmd.handler({ agent: a.agent, rawInput: 'unknown' });
+      assert.equal(badCmd.kind, 'error');
+
+      host.pluginCtx.dispose();
+      assert.equal(host.registeredCommands.has('hardgate'), false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
