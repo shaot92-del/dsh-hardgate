@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "description": "DSH 硬门禁管理员：面向 DeepSeek Harness 的零依赖工程治理与 0-Token 机械门禁插件",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shaot92-del/dsh-hardgate.git"
+  },
+  "homepage": "https://github.com/shaot92-del/dsh-hardgate#readme",
+  "bugs": {
+    "url": "https://github.com/shaot92-del/dsh-hardgate/issues"
+  },
   "engines": {
     "node": ">=22"
   },
