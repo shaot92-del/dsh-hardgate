@@ -5,7 +5,8 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { apply, inject as pluginInject, name as pluginName } from '../lib/index.js';
+import * as pluginModule from '../lib/index.js';
+import { apply, name as pluginName } from '../lib/index.js';
 
 const ROOT_SYMBOL = Symbol.for('cordis.root');
 
@@ -667,24 +668,50 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
     }
   });
 
-  it('Cordis 4.2 strict inject regression: declares optional tools/commands and never throws when commands getter throws', async () => {
-    assert.ok(pluginInject && Array.isArray(pluginInject.optional));
-    assert.ok(pluginInject.optional.includes('commands'));
-    assert.ok(pluginInject.optional.includes('tools'));
+  it('Cordis 4.2 strict inject regression: does not export top-level inject and registers /hardgate via ctx.inject(["commands"]) child fiber', async () => {
+    assert.equal(pluginModule.inject, undefined, '不应顶层导出 inject，避免覆盖 cordis.patch.yml 中的 inject: ["tools"]');
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-inject-'));
     try {
       const host = createMockCordisHost();
+      let fiberDisposed = false;
       Object.defineProperty(host.pluginCtx, 'commands', {
         get() {
           throw new Error('cannot get property "commands" without inject');
         },
       });
+      host.pluginCtx.inject = (deps, cb) => {
+        assert.deepEqual(deps, ['commands']);
+        const childEffects = [];
+        cb({
+          commands: {
+            register(def) {
+              host.registeredCommands.set(def.name, def);
+              return () => host.registeredCommands.delete(def.name);
+            },
+          },
+          effect(fn) {
+            const d = fn();
+            if (typeof d === 'function') childEffects.push(d);
+          },
+        });
+        return {
+          dispose() {
+            fiberDisposed = true;
+            while (childEffects.length > 0) childEffects.pop()();
+          },
+        };
+      };
+
       apply(host.pluginCtx, { projectRoot: dir });
       assert.equal(host.registeredTools.size, 6);
+      assert.ok(host.registeredCommands.has('hardgate'));
       const st = await host.registeredTools.get('hardgate_status').execute({});
-      assert.equal(st.commandRegistered, 'disabled');
+      assert.equal(st.commandRegistered, '/hardgate');
+
       host.pluginCtx.dispose();
+      assert.equal(fiberDisposed, true);
+      assert.equal(host.registeredCommands.has('hardgate'), false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
