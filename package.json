@@ -16,7 +16,7 @@
   },
   "main": "./lib/index.js",
   "bin": {
-    "dsh-hardgate": "./bin/dsh-hardgate.mjs"
+    "dsh-hardgate": "bin/dsh-hardgate.mjs"
   },
   "exports": {
     ".": "./lib/index.js",
