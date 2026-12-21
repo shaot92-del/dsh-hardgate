@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { apply, name as pluginName } from '../lib/index.js';
+import { apply, inject as pluginInject, name as pluginName } from '../lib/index.js';
 
 const ROOT_SYMBOL = Symbol.for('cordis.root');
 
@@ -662,6 +662,29 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
 
       host.pluginCtx.dispose();
       assert.equal(host.registeredCommands.has('hardgate'), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Cordis 4.2 strict inject regression: declares optional tools/commands and never throws when commands getter throws', async () => {
+    assert.ok(pluginInject && Array.isArray(pluginInject.optional));
+    assert.ok(pluginInject.optional.includes('commands'));
+    assert.ok(pluginInject.optional.includes('tools'));
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-inject-'));
+    try {
+      const host = createMockCordisHost();
+      Object.defineProperty(host.pluginCtx, 'commands', {
+        get() {
+          throw new Error('cannot get property "commands" without inject');
+        },
+      });
+      apply(host.pluginCtx, { projectRoot: dir });
+      assert.equal(host.registeredTools.size, 6);
+      const st = await host.registeredTools.get('hardgate_status').execute({});
+      assert.equal(st.commandRegistered, 'disabled');
+      host.pluginCtx.dispose();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
