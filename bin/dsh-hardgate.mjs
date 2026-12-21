@@ -9,6 +9,8 @@ import { lintReportText } from '../lib/guards/phrase-linter.js';
 import { checkWaiverLedger } from '../lib/guards/waiver-guard.js';
 import { checkGitWorkingDiff } from '../lib/guards/fake-green.js';
 import { runGateVerify } from '../lib/tools/gate-verify.js';
+import { formatPlainReportMarkdown } from '../lib/reporter/plain-report.js';
+import { buildSemanticReviewPrompt } from '../lib/reviewer/semantic-prompt.js';
 
 function parseArgs(argv) {
   const cmd = argv[0] || 'verify';
@@ -33,10 +35,11 @@ function parseArgs(argv) {
 }
 
 function printHelp() {
-  console.log(`dsh-hardgate CLI（0-Token 机械工程门禁）
+  console.log(`dsh-hardgate CLI（0-Token 机械工程门禁 & 大白话 AI 监工）
 
 用法:
-  dsh-hardgate verify [--root <dir>] [--mode team|solo] [--out <gate-report.json>] [--base <git-ref>] [--report <file.md>]
+  dsh-hardgate verify [--root <dir>] [--mode team|solo] [--out <gate-report.json>] [--base <git-ref>] [--report <file.md>] [--plain]
+  dsh-hardgate review-prompt [--root <dir>] [--plain] [--base <git-ref>]
   dsh-hardgate scan-secrets [--root <dir>] [--dirs dir1,dir2]
   dsh-hardgate check-text <file.md> [--root <dir>]
   dsh-hardgate check-waivers [--root <dir>] [--version <ver>]
@@ -76,8 +79,33 @@ function main() {
       baseRef: typeof flags.base === 'string' ? flags.base : undefined,
       writeReportPath: typeof flags.out === 'string' ? flags.out : undefined,
     });
-    console.log(JSON.stringify(result, null, 2));
+    if (flags.plain) {
+      console.log(formatPlainReportMarkdown(result));
+    } else {
+      console.log(JSON.stringify(result, null, 2));
+    }
     process.exit(result.verdict === 'BLOCK' ? 2 : 0);
+  }
+
+  if (cmd === 'review-prompt') {
+    const { config } = loadGateConfig(root);
+    const report = runGateVerify({
+      projectRoot: root,
+      baseRef: typeof flags.base === 'string' ? flags.base : undefined,
+    });
+    const sem = buildSemanticReviewPrompt({
+      projectName: path.basename(root),
+      targetVersion: config.projectVersion,
+      gateReport: report,
+      checklist: config.semanticReview && config.semanticReview.checklist,
+      audience: flags.plain ? 'plain' : 'dev',
+    });
+    if (!sem.ready) {
+      console.error(sem.reason);
+      process.exit(2);
+    }
+    console.log(sem.prompt);
+    process.exit(0);
   }
 
   if (cmd === 'scan-secrets') {

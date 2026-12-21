@@ -20,6 +20,7 @@ function createMockCordisHost() {
   const pluginListeners = new Map();
   const registeredTools = new Map();
   const registeredCommands = new Map();
+  const registeredWebRoutes = new Map();
   const effects = [];
 
   const addListener = (map, event, fn) => {
@@ -85,6 +86,12 @@ function createMockCordisHost() {
         return () => registeredCommands.delete(def.name);
       },
     },
+    webServer: {
+      register(def) {
+        registeredWebRoutes.set(def.path, def);
+        return () => registeredWebRoutes.delete(def.path);
+      },
+    },
     dispose() {
       while (effects.length > 0) {
         const d = effects.pop();
@@ -93,7 +100,7 @@ function createMockCordisHost() {
     },
   };
 
-  return { rootCtx, pluginCtx, rootListeners, registeredTools, registeredCommands };
+  return { rootCtx, pluginCtx, rootListeners, registeredTools, registeredCommands, registeredWebRoutes };
 }
 
 describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
@@ -668,36 +675,53 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
     }
   });
 
-  it('Cordis 4.2 strict inject regression: does not export top-level inject and registers /hardgate via ctx.inject(["commands"]) child fiber', async () => {
+  it('Cordis 4.2 strict inject regression: does not export top-level inject and registers optional services via ctx.inject child fibers', async () => {
     assert.equal(pluginModule.inject, undefined, '不应顶层导出 inject，避免覆盖 cordis.patch.yml 中的 inject: ["tools"]');
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-inject-'));
     try {
       const host = createMockCordisHost();
-      let fiberDisposed = false;
+      const injectedDeps = [];
+      let disposedFibers = 0;
       Object.defineProperty(host.pluginCtx, 'commands', {
         get() {
           throw new Error('cannot get property "commands" without inject');
         },
       });
+      Object.defineProperty(host.pluginCtx, 'webServer', {
+        get() {
+          throw new Error('cannot get property "webServer" without inject');
+        },
+      });
       host.pluginCtx.inject = (deps, cb) => {
-        assert.deepEqual(deps, ['commands']);
+        injectedDeps.push([...deps]);
         const childEffects = [];
-        cb({
-          commands: {
-            register(def) {
-              host.registeredCommands.set(def.name, def);
-              return () => host.registeredCommands.delete(def.name);
-            },
-          },
+        const childCtx = {
           effect(fn) {
             const d = fn();
             if (typeof d === 'function') childEffects.push(d);
           },
-        });
+        };
+        if (deps.includes('commands')) {
+          childCtx.commands = {
+            register(def) {
+              host.registeredCommands.set(def.name, def);
+              return () => host.registeredCommands.delete(def.name);
+            },
+          };
+        }
+        if (deps.includes('webServer')) {
+          childCtx.webServer = {
+            register(def) {
+              host.registeredWebRoutes.set(def.path, def);
+              return () => host.registeredWebRoutes.delete(def.path);
+            },
+          };
+        }
+        cb(childCtx);
         return {
           dispose() {
-            fiberDisposed = true;
+            disposedFibers++;
             while (childEffects.length > 0) childEffects.pop()();
           },
         };
@@ -705,13 +729,182 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
 
       apply(host.pluginCtx, { projectRoot: dir });
       assert.equal(host.registeredTools.size, 6);
+      assert.deepEqual(injectedDeps, [['commands'], ['webServer']]);
       assert.ok(host.registeredCommands.has('hardgate'));
+      assert.ok(host.registeredWebRoutes.has('/api/hardgate/session-mode'));
       const st = await host.registeredTools.get('hardgate_status').execute({});
       assert.equal(st.commandRegistered, '/hardgate');
+      assert.equal(st.webRoutesRegistered, '/api/hardgate/session-mode');
 
       host.pluginCtx.dispose();
-      assert.equal(fiberDisposed, true);
+      assert.equal(disposedFibers, 2);
       assert.equal(host.registeredCommands.has('hardgate'), false);
+      assert.equal(host.registeredWebRoutes.has('/api/hardgate/session-mode'), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('webServer 路由 /api/hardgate/session-mode 支持单会话一键切换、预置延迟生效与来源/CSRF/体长校验', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-webroute-'));
+    try {
+      const host = createMockCordisHost();
+      apply(host.pluginCtx, { projectRoot: dir });
+
+      const route = host.registeredWebRoutes.get('/api/hardgate/session-mode');
+      assert.ok(route, '应注册 /api/hardgate/session-mode 路由');
+      assert.equal(route.kind, 'exact');
+
+      const invokeRoute = async ({ method = 'GET', url = '/api/hardgate/session-mode', headers = {}, body } = {}) => {
+        let statusCode = 200;
+        let rawBody = '';
+        const req = {
+          method,
+          url,
+          headers,
+          async *[Symbol.asyncIterator]() {
+            if (body !== undefined) {
+              yield Buffer.from(typeof body === 'string' ? body : JSON.stringify(body), 'utf8');
+            }
+          },
+        };
+        const res = {
+          writeHead(code) {
+            statusCode = code;
+          },
+          end(chunk) {
+            rawBody += String(chunk || '');
+          },
+        };
+        await route.handler(req, res);
+        return { statusCode, json: JSON.parse(rawBody) };
+      };
+
+      const makeSessionAgent = (id) => {
+        let restrictCalls = 0;
+        let disposed = 0;
+        const agent = {
+          id,
+          ctx: {
+            tools: {
+              restrict() {
+                restrictCalls++;
+                return () => {
+                  disposed++;
+                };
+              },
+            },
+          },
+        };
+        return { agent, getRestrictCalls: () => restrictCalls, getDisposed: () => disposed };
+      };
+
+      const liveA = makeSessionAgent('session-ui-a');
+      const liveB = makeSessionAgent('session-ui-b');
+      host.rootCtx.emit('agent/created', { agent: liveA.agent });
+      host.rootCtx.emit('agent/created', { agent: liveB.agent });
+
+      const desktopOrigin = 'dsh-app://app';
+      const externalOrigin = ['https:', '', 'untrusted-origin.invalid'].join('/');
+      const loopbackOrigin = ['http:', '', '127.0.0.1:3000'].join('/');
+      const localhostOrigin = ['http:', '', 'localhost:5173'].join('/');
+
+      // 1. GET 查询默认 solo
+      const g0 = await invokeRoute({
+        method: 'GET',
+        url: '/api/hardgate/session-mode?sessionId=session-ui-a',
+        headers: { origin: desktopOrigin, 'x-dsh-hardgate-ui': '1' },
+      });
+      assert.equal(g0.statusCode, 200);
+      assert.equal(g0.json.mode, 'solo');
+      assert.equal(g0.json.live, true);
+
+      // 2. 来源校验与 CSRF 头校验
+      const badOrigin = await invokeRoute({
+        method: 'POST',
+        headers: { origin: externalOrigin, 'x-dsh-hardgate-ui': '1' },
+        body: { sessionId: 'session-ui-a', mode: 'team' },
+      });
+      assert.equal(badOrigin.statusCode, 403);
+
+      const nullOrigin = await invokeRoute({
+        method: 'POST',
+        headers: { origin: 'null', 'x-dsh-hardgate-ui': '1' },
+        body: { sessionId: 'session-ui-a', mode: 'team' },
+      });
+      assert.equal(nullOrigin.statusCode, 403);
+
+      const noHeader = await invokeRoute({
+        method: 'POST',
+        headers: { origin: loopbackOrigin },
+        body: { sessionId: 'session-ui-a', mode: 'team' },
+      });
+      assert.equal(noHeader.statusCode, 403);
+
+      const tooLarge = await invokeRoute({
+        method: 'POST',
+        headers: { origin: desktopOrigin, 'x-dsh-hardgate-ui': '1' },
+        body: 'x'.repeat(5000),
+      });
+      assert.equal(tooLarge.statusCode, 413);
+
+      const badMethod = await invokeRoute({
+        method: 'DELETE',
+        headers: { origin: desktopOrigin },
+      });
+      assert.equal(badMethod.statusCode, 405);
+
+      // 3. 合法 POST 切换 session-ui-a 为 team，不影响 session-ui-b
+      const toTeam = await invokeRoute({
+        method: 'POST',
+        headers: { origin: desktopOrigin, 'x-dsh-hardgate-ui': '1' },
+        body: { sessionId: 'session-ui-a', mode: 'team' },
+      });
+      assert.equal(toTeam.statusCode, 200);
+      assert.equal(toTeam.json.mode, 'team');
+      assert.equal(toTeam.json.deferred, false);
+      assert.equal(liveA.getRestrictCalls(), 1);
+      assert.equal(liveB.getRestrictCalls(), 0);
+
+      // 切回 solo 立即解除 restrict
+      const toSolo = await invokeRoute({
+        method: 'POST',
+        headers: { origin: desktopOrigin, 'x-dsh-hardgate-ui': '1' },
+        body: { sessionId: 'session-ui-a', mode: 'solo' },
+      });
+      assert.equal(toSolo.statusCode, 200);
+      assert.equal(toSolo.json.mode, 'solo');
+      assert.equal(liveA.getDisposed(), 1);
+
+      // 4. 空白会话预置 team（deferred=true），后续 agent/created 自动落锁
+      const preArm = await invokeRoute({
+        method: 'POST',
+        headers: { origin: localhostOrigin, 'x-dsh-hardgate-ui': '1' },
+        body: { sessionId: 'session-pre-armed', mode: 'team' },
+      });
+      assert.equal(preArm.statusCode, 200);
+      assert.equal(preArm.json.deferred, true);
+
+      const preAgent = makeSessionAgent('session-pre-armed');
+      host.rootCtx.emit('agent/created', { agent: preAgent.agent });
+      assert.equal(preAgent.getRestrictCalls(), 1);
+
+      // 5. hardgate_semantic_prompt 支持 audience: 'plain'（在有效 git 仓通过机械门禁后产出大白话第三方监工指令）
+      spawnSync('git', ['init'], { cwd: dir, encoding: 'utf8' });
+      spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, encoding: 'utf8' });
+      spawnSync('git', ['config', 'user.name', 'Test'], { cwd: dir, encoding: 'utf8' });
+      fs.writeFileSync(path.join(dir, 'README.md'), '# Demo\n', 'utf8');
+      spawnSync('git', ['add', '.'], { cwd: dir, encoding: 'utf8' });
+      spawnSync('git', ['commit', '-m', 'init'], { cwd: dir, encoding: 'utf8' });
+
+      const semTool = host.registeredTools.get('hardgate_semantic_prompt');
+      const semRes = await semTool.execute({ audience: 'plain' });
+      assert.equal(semRes.ready, true);
+      assert.match(semRes.plainPrompt, /独立第三方监工/);
+      assert.equal(semRes.prompt, semRes.plainPrompt);
+
+      host.pluginCtx.dispose();
+      assert.equal(host.registeredWebRoutes.has('/api/hardgate/session-mode'), false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
