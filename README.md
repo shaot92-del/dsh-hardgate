@@ -44,7 +44,7 @@ node bin/dsh-hardgate.mjs check-diff --root /path/to/your-repo
 
 本包提供标准 `cordis.patch.yml`（含 `inject: ['tools']`）与 `package.json` 的 `dsh.bundle.patch` 声明：
 
-1. 在你的 DSH profile 的 `package.json` 中加入本地依赖 `"dsh-hardgate": "file:D:/dsh_hardgate"`，并将 `"dsh-hardgate"` 加入 `dsh.profile.bundles`；在 `node_modules` 下创建指向本目录的 Junction（或执行依赖安装）。
+1. 在你的 DSH profile 的 `package.json` 中加入本地依赖 `"dsh-hardgate": "file:<path-to>/dsh-hardgate"`，并将 `"dsh-hardgate"` 加入 `dsh.profile.bundles`；在 `node_modules` 下创建指向本目录的 Junction（或执行依赖安装）。
 2. 在 profile 的 `cordis.patch.yml` 顶层按 `id: hardgate` 整块覆盖 `config`（不写 `inject`，沿用包内补丁声明）：
 
 ```yaml
@@ -52,13 +52,21 @@ node bin/dsh-hardgate.mjs check-diff --root /path/to/your-repo
   name: dsh-hardgate
   config:
     projectRoot: 'D:/your-project'
-    mode: 'solo'  # 单对话默认 solo；需要主控/子代理分工隔离时改为 'team'
+    mode: 'solo'  # 全局默认 solo；单个对话需要主控/子代理隔离时，直接在该对话输入 /hardgate team
     subagentIdPattern: '^(worker|coder|tester|reviewer|subagent)[-_]'
     enableOptionalHooks: true
     reportPath: ''
 ```
 
 3. 重启 DSH Host 后调用 `hardgate_status`，确认 `agent/created 监听=root`、`restrictBroken=false`、`可选 pre-execute 钩子=root`、`sessionBaseSha` 已锁定即表示就绪。
+
+### 3. 单会话动态切换（`/hardgate` 斜杠命令，仅人类可调用）
+
+全局默认保持 `solo`，日常聊天与轻活不受影响；某一个对话需要多代理分工时，直接在该对话输入框敲：
+
+- `/hardgate team`：仅将**当前对话**切换为 `team` 模式并禁用主控写文件与跑测工具，其他并发对话不受影响。
+- `/hardgate status`：查看当前对话模式、全局默认模式与 `sessionBaseSha`。
+- `/hardgate solo`：仅恢复**当前对话**为 `solo` 模式，反假绿、规则自保护与原生审批弹窗依然生效。
 
 ## 进阶与可选模块（默认低打扰）
 

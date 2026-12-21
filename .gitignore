@@ -1,9 +1,12 @@
 node_modules/
+.dsh/
 *.log
 _runtime.log
 gate-report.json
 logs/
 backups/
 release-evidence-*/
+HARDGATE_RC4_FIX_BRIEF.md
+docs/issues/
 .DS_Store
 Thumbs.db
