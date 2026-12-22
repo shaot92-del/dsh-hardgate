@@ -1,0 +1,184 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkAcceptanceContract } from '../lib/guards/acceptance-guard.js';
+import { checkPackIntegrity, formatPackGuardMarkdown } from '../lib/guards/pack-guard.js';
+import { ACCEPTANCE_TEMPLATE_NAMES, buildAcceptanceTemplate } from '../lib/templates/acceptance-templates.js';
+import { buildCiWorkflowYaml } from '../lib/templates/ci-template.js';
+import { formatDoctorMarkdown, runDoctor } from '../lib/tools/doctor.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const CLI_PATH = path.resolve(__dirname, '..', 'bin', 'dsh-hardgate.mjs');
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+function initGitRepo(dir) {
+  spawnSync('git', ['init'], { cwd: dir, encoding: 'utf8' });
+  spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, encoding: 'utf8' });
+  spawnSync('git', ['config', 'user.name', 'Test'], { cwd: dir, encoding: 'utf8' });
+  fs.writeFileSync(path.join(dir, 'README.md'), '# Demo\n', 'utf8');
+  spawnSync('git', ['add', '.'], { cwd: dir, encoding: 'utf8' });
+  spawnSync('git', ['commit', '-m', 'init'], { cwd: dir, encoding: 'utf8' });
+}
+
+describe('v0.3 M1 + M2：零手写配置向导（doctor / acceptance init）与防退化维护包（check-pack / init --ci）', () => {
+  it('内置 web / plugin / doc 三套验收模板均合法，且不存在未知模板静默放行', () => {
+    assert.deepEqual([...ACCEPTANCE_TEMPLATE_NAMES].sort(), ['doc', 'plugin', 'web']);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-tpl-'));
+    try {
+      for (const name of ACCEPTANCE_TEMPLATE_NAMES) {
+        const tpl = buildAcceptanceTemplate(name);
+        assert.equal(tpl.ok, true);
+        assert.ok(Array.isArray(tpl.payload.items) && tpl.payload.items.length >= 3);
+        fs.writeFileSync(path.join(dir, '.dsh-acceptance.json'), JSON.stringify(tpl.payload), 'utf8');
+        const check = checkAcceptanceContract(dir, { enabled: true });
+        const schemaBad = (check.findings || []).filter((f) =>
+          ['INVALID_JSON', 'INVALID_FORMAT', 'INVALID_ITEM_TYPE', 'INVALID_PATH', 'INVALID_REGEX', 'MISSING_PATTERN'].includes(
+            f.code,
+          ),
+        );
+        assert.equal(schemaBad.length, 0, `模板 ${name} 不应含格式错误`);
+      }
+      const bad = buildAcceptanceTemplate('unknown');
+      assert.equal(bad.ok, false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('doctor 在空目录报 BLOCK，在健康仓库全绿，并精准识别缺少 fetch-depth: 0 的 CI', () => {
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-doc-empty-'));
+    const goodDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-doc-good-'));
+    try {
+      const emptyRes = runDoctor(emptyDir);
+      assert.equal(emptyRes.verdict, 'BLOCK');
+      assert.equal(emptyRes.checks.find((c) => c.id === 'git').status, 'BLOCK');
+      assert.match(formatDoctorMarkdown(emptyRes), /监工体检未通过/);
+
+      initGitRepo(goodDir);
+      fs.writeFileSync(path.join(goodDir, '.gitignore'), '.dsh/\n.env\n', 'utf8');
+      fs.writeFileSync(
+        path.join(goodDir, '.dsh-acceptance.json'),
+        JSON.stringify(buildAcceptanceTemplate('doc').payload),
+        'utf8',
+      );
+      fs.mkdirSync(path.join(goodDir, '.github', 'workflows'), { recursive: true });
+      fs.writeFileSync(
+        path.join(goodDir, '.github', 'workflows', 'ci.yml'),
+        'name: CI\non: [push]\njobs:\n  t:\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm run verify\n',
+        'utf8',
+      );
+
+      const warnCi = runDoctor(goodDir);
+      assert.equal(warnCi.verdict, 'WARN');
+      const ciCheck = warnCi.checks.find((c) => c.id === 'ci');
+      assert.equal(ciCheck.status, 'WARN');
+      assert.match(ciCheck.message, /fetch-depth: 0/);
+      assert.match(ciCheck.message, /permissions:/);
+
+      fs.writeFileSync(path.join(goodDir, '.github', 'workflows', 'ci.yml'), buildCiWorkflowYaml(), 'utf8');
+      const passRes = runDoctor(goodDir);
+      assert.equal(passRes.verdict, 'PASS');
+      assert.match(formatDoctorMarkdown(passRes), /监工体检全绿/);
+    } finally {
+      fs.rmSync(emptyDir, { recursive: true, force: true });
+      fs.rmSync(goodDir, { recursive: true, force: true });
+    }
+  });
+
+  it('check-pack 拦截漏打入口、误带 .dsh/ 敏感文件以及版本/tag 不一致，无 package.json 安全跳过', () => {
+    const noPkgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-pack-none-'));
+    const pkgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-pack-'));
+    try {
+      const skipped = checkPackIntegrity(noPkgDir);
+      assert.equal(skipped.status, 'PASS');
+      assert.equal(skipped.skipped, true);
+
+      fs.writeFileSync(
+        path.join(pkgDir, 'package.json'),
+        JSON.stringify({
+          name: 'demo-pkg',
+          version: '0.3.0',
+          main: './lib/index.js',
+          bin: { demo: 'bin/cli.mjs' },
+          exports: { '.': './lib/index.js', './client': './lib/client.js' },
+        }),
+        'utf8',
+      );
+
+      const bad = checkPackIntegrity(pkgDir, {
+        packFilesOverride: ['package.json', 'lib/index.js', '.dsh/audit.jsonl', '.env'],
+        expectedTag: 'v0.2.0',
+      });
+      assert.equal(bad.status, 'BLOCK');
+      assert.ok(bad.missingEntries.includes('bin/cli.mjs'));
+      assert.ok(bad.missingEntries.includes('lib/client.js'));
+      assert.equal(bad.forbiddenFiles.length, 2);
+      assert.equal(bad.versionCheck.status, 'BLOCK');
+      const badMd = formatPackGuardMarkdown(bad);
+      assert.match(badMd, /漏打入口文件/);
+      assert.match(badMd, /误带敏感\/内部文件/);
+
+      const good = checkPackIntegrity(pkgDir, {
+        packFilesOverride: ['package.json', 'lib/index.js', 'lib/client.js', 'bin/cli.mjs', 'README.md'],
+        expectedTag: 'v0.3.0',
+      });
+      assert.equal(good.status, 'PASS');
+      assert.equal(good.missingEntries.length, 0);
+      assert.equal(good.forbiddenFiles.length, 0);
+      assert.match(formatPackGuardMarkdown(good), /打包检查通过/);
+    } finally {
+      fs.rmSync(noPkgDir, { recursive: true, force: true });
+      fs.rmSync(pkgDir, { recursive: true, force: true });
+    }
+  });
+
+  it('CLI 端到端验证 acceptance init、init --ci、防覆盖与 doctor/check-pack --plain', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-v03-cli-'));
+    try {
+      initGitRepo(dir);
+      fs.writeFileSync(path.join(dir, '.gitignore'), '.dsh/\n.env\n', 'utf8');
+
+      // acceptance init
+      const acc1 = spawnSync(process.execPath, [CLI_PATH, 'acceptance', 'init', '--root', dir, '--template', 'doc'], {
+        encoding: 'utf8',
+      });
+      assert.equal(acc1.status, 0);
+      assert.ok(fs.existsSync(path.join(dir, '.dsh-acceptance.json')));
+
+      // 不带 --force 拒绝覆盖
+      const accDup = spawnSync(process.execPath, [CLI_PATH, 'acceptance', 'init', '--root', dir, '--template', 'web'], {
+        encoding: 'utf8',
+      });
+      assert.equal(accDup.status, 1);
+
+      // init --ci 生成工作流
+      const ci1 = spawnSync(process.execPath, [CLI_PATH, 'init', '--ci', '--root', dir], { encoding: 'utf8' });
+      assert.equal(ci1.status, 0);
+      assert.ok(fs.existsSync(path.join(dir, '.github', 'workflows', 'ci.yml')));
+      assert.ok(fs.existsSync(path.join(dir, '.dsh-gates.json')));
+
+      // 不带 --force 拒绝覆盖 ci.yml
+      const ciDup = spawnSync(process.execPath, [CLI_PATH, 'init', '--ci', '--root', dir], { encoding: 'utf8' });
+      assert.equal(ciDup.status, 1);
+
+      // doctor --plain 全部就绪返回 0
+      const doc = spawnSync(process.execPath, [CLI_PATH, 'doctor', '--root', dir, '--plain'], { encoding: 'utf8' });
+      assert.equal(doc.status, 0);
+      assert.match(doc.stdout, /监工体检全绿/);
+
+      // 对真实 dsh-hardgate 本仓跑 check-pack --plain
+      const pack = spawnSync(process.execPath, [CLI_PATH, 'check-pack', '--root', REPO_ROOT, '--plain'], {
+        encoding: 'utf8',
+      });
+      assert.equal(pack.status, 0, pack.stderr || pack.stdout);
+      assert.match(pack.stdout, /打包检查通过/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

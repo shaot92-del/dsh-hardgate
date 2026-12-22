@@ -9,6 +9,10 @@ import { lintReportText } from '../lib/guards/phrase-linter.js';
 import { checkWaiverLedger } from '../lib/guards/waiver-guard.js';
 import { checkGitWorkingDiff } from '../lib/guards/fake-green.js';
 import { runGateVerify } from '../lib/tools/gate-verify.js';
+import { formatDoctorMarkdown, runDoctor } from '../lib/tools/doctor.js';
+import { checkPackIntegrity, formatPackGuardMarkdown } from '../lib/guards/pack-guard.js';
+import { ACCEPTANCE_TEMPLATE_NAMES, buildAcceptanceTemplate } from '../lib/templates/acceptance-templates.js';
+import { buildCiWorkflowYaml } from '../lib/templates/ci-template.js';
 import { formatPlainReportMarkdown } from '../lib/reporter/plain-report.js';
 import { buildSemanticReviewPrompt } from '../lib/reviewer/semantic-prompt.js';
 
@@ -40,11 +44,14 @@ function printHelp() {
 用法:
   dsh-hardgate verify [--root <dir>] [--mode team|solo] [--out <gate-report.json>] [--base <git-ref>] [--report <file.md>] [--plain]
   dsh-hardgate review-prompt [--root <dir>] [--plain] [--base <git-ref>]
+  dsh-hardgate doctor [--root <dir>] [--plain]
+  dsh-hardgate acceptance init [--root <dir>] [--template ${ACCEPTANCE_TEMPLATE_NAMES.join('|')}] [--force]
+  dsh-hardgate check-pack [--root <dir>] [--tag <vX.Y.Z>] [--plain]
   dsh-hardgate scan-secrets [--root <dir>] [--dirs dir1,dir2]
   dsh-hardgate check-text <file.md> [--root <dir>]
   dsh-hardgate check-waivers [--root <dir>] [--version <ver>]
   dsh-hardgate check-diff [--root <dir>] [--base <git-ref>]
-  dsh-hardgate init [--root <dir>] [--force]
+  dsh-hardgate init [--root <dir>] [--ci] [--force]
 `);
 }
 
@@ -59,6 +66,24 @@ function main() {
 
   if (cmd === 'init') {
     const target = path.join(root, '.dsh-gates.json');
+    const ciTarget = path.join(root, '.github', 'workflows', 'ci.yml');
+    if (flags.ci) {
+      if (fs.existsSync(ciTarget) && !flags.force) {
+        console.error(`已存在 ${ciTarget}，如需覆盖请加 --force`);
+        process.exit(1);
+      }
+      if (!fs.existsSync(target)) {
+        fs.writeFileSync(target, JSON.stringify(DEFAULT_CONFIG, null, 2) + '\n', 'utf8');
+        console.log(`已生成默认门禁配置：${target}`);
+      } else if (flags.force) {
+        fs.writeFileSync(target, JSON.stringify(DEFAULT_CONFIG, null, 2) + '\n', 'utf8');
+        console.log(`已覆盖门禁配置：${target}`);
+      }
+      fs.mkdirSync(path.dirname(ciTarget), { recursive: true });
+      fs.writeFileSync(ciTarget, buildCiWorkflowYaml(), 'utf8');
+      console.log(`已生成防假绿 CI 模板：${ciTarget}`);
+      process.exit(0);
+    }
     if (fs.existsSync(target) && !flags.force) {
       console.error(`已存在 ${target}，如需覆盖请加 --force`);
       process.exit(1);
@@ -66,6 +91,49 @@ function main() {
     fs.writeFileSync(target, JSON.stringify(DEFAULT_CONFIG, null, 2) + '\n', 'utf8');
     console.log(`已生成默认门禁配置：${target}`);
     process.exit(0);
+  }
+
+  if (cmd === 'doctor') {
+    const res = runDoctor(root);
+    if (flags.plain) {
+      console.log(formatDoctorMarkdown(res));
+    } else {
+      console.log(JSON.stringify(res, null, 2));
+    }
+    process.exit(res.verdict === 'BLOCK' ? 2 : 0);
+  }
+
+  if (cmd === 'acceptance') {
+    const sub = rest[0] || 'init';
+    if (sub !== 'init') {
+      console.error(`未知 acceptance 子命令：${sub}（仅支持 init）`);
+      process.exit(1);
+    }
+    const tpl = buildAcceptanceTemplate(typeof flags.template === 'string' ? flags.template : 'plugin');
+    if (!tpl.ok) {
+      console.error(tpl.error);
+      process.exit(1);
+    }
+    const target = path.join(root, '.dsh-acceptance.json');
+    if (fs.existsSync(target) && !flags.force) {
+      console.error(`已存在 ${target}，如需覆盖请加 --force`);
+      process.exit(1);
+    }
+    fs.writeFileSync(target, JSON.stringify(tpl.payload, null, 2) + '\n', 'utf8');
+    console.log(`已生成验收契约模板（${tpl.label}）：${target}`);
+    process.exit(0);
+  }
+
+  if (cmd === 'check-pack') {
+    const res = checkPackIntegrity(root, {
+      expectedTag: typeof flags.tag === 'string' ? flags.tag : undefined,
+    });
+    if (flags.plain) {
+      console.log(formatPackGuardMarkdown(res));
+    } else {
+      console.log(JSON.stringify(res, null, 2));
+    }
+    process.exit(res.status === 'BLOCK' ? 2 : 0);
   }
 
   if (cmd === 'verify') {
