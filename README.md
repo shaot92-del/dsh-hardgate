@@ -23,7 +23,7 @@
    - `hardgate_verify` 和 CLI `verify --plain` 直接输出红绿灯结论（`✅ 通过` / `⚠️ 有提醒` / `🛑 已拦下`）和逐项人话体检卡；被拦下时自动生成一段**可直接复制发给干活 AI 的返工指令**。
    - 机械门禁过关后，可用 `review-prompt --plain` 一键生成独立第三方盲审提示词（自动带上你的 `manual` 人工核对清单）。
 
-> **能力说明**：零散的防泄密、TDD Guard、git hook 工具一直存在；本项目的定位是把“防改规则 + 防删断言 + 自定义验收契约 + 证据绑定 SHA + 人类一次性确认 + 大白话验收”打包成一个开箱即用的闭环。内核零外部依赖且不 import `@deepseek-ai/*`，DSH 只是第一个接入宿主。
+> **能力与边界说明**：本项目初衷是**把 `AGENTS.md` 里的软约定变成零依赖的硬门禁**（防忘规矩、防改评分标准、防删断言造假绿、防漏密钥），**不是操作系统级安全沙箱**，也不承诺在任意图灵完备 Shell 下绝对防住恶意对抗。高安全隔离场景请配合 OS 权限、容器或服务端 CI 门禁使用。内核零外部依赖且不 import `@deepseek-ai/*`，DSH 只是第一个接入宿主。
 
 ## 快速开始
 
@@ -121,7 +121,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 
 ## 运行本仓库自测
 
-当前 `v0.2.1` 基线包含 **55 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试，以及 `doctor` / `acceptance init` / `check-pack` / `init --ci`）：
+当前 `v0.2.2` 基线包含 **66 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`，以及 `v0.2.2` 权限预设硬阻断、哈希链与消除误报回归测试）：
 
 ```bash
 npm test

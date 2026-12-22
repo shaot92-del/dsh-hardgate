@@ -81,6 +81,11 @@ describe('v0.3 M1 + M2：零手写配置向导（doctor / acceptance init）与�
       assert.match(ciCheck.message, /permissions:/);
 
       fs.writeFileSync(path.join(goodDir, '.github', 'workflows', 'ci.yml'), buildCiWorkflowYaml(), 'utf8');
+      const soloWarnRes = runDoctor(goodDir);
+      assert.equal(soloWarnRes.verdict, 'WARN');
+      assert.equal(soloWarnRes.checks.find((c) => c.id === 'config').status, 'WARN');
+
+      fs.writeFileSync(path.join(goodDir, '.dsh-gates.json'), JSON.stringify({ mode: 'team' }), 'utf8');
       const passRes = runDoctor(goodDir);
       assert.equal(passRes.verdict, 'PASS');
       assert.match(formatDoctorMarkdown(passRes), /监工体检全绿/);
@@ -166,7 +171,12 @@ describe('v0.3 M1 + M2：零手写配置向导（doctor / acceptance init）与�
       const ciDup = spawnSync(process.execPath, [CLI_PATH, 'init', '--ci', '--root', dir], { encoding: 'utf8' });
       assert.equal(ciDup.status, 1);
 
-      // doctor --plain 全部就绪返回 0
+      // 默认 solo 模式下 doctor --plain 诚实提示 WARN（返回 0），切为 team 后全绿
+      const docSolo = spawnSync(process.execPath, [CLI_PATH, 'doctor', '--root', dir, '--plain'], { encoding: 'utf8' });
+      assert.equal(docSolo.status, 0);
+      assert.match(docSolo.stdout, /普通模式（solo/);
+
+      fs.writeFileSync(path.join(dir, '.dsh-gates.json'), JSON.stringify({ mode: 'team' }), 'utf8');
       const doc = spawnSync(process.execPath, [CLI_PATH, 'doctor', '--root', dir, '--plain'], { encoding: 'utf8' });
       assert.equal(doc.status, 0);
       assert.match(doc.stdout, /监工体检全绿/);

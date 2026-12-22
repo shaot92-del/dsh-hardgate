@@ -359,6 +359,7 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
         session: { id: soloId, header: { origin: 'user', delegationDepth: 0 } },
         options: { subagentDepth: 0 },
         ctx: {
+          get: (name) => (name === 'permissionPresets' ? { current: () => 'workspace-write' } : undefined),
           tools: {
             restrict() {
               restrictCalled = true;
@@ -509,7 +510,10 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
         id: mainId,
         session: { id: mainId, header: { origin: 'user', delegationDepth: 0 } },
         options: { subagentDepth: 0 },
-        ctx: { tools: { restrict: () => () => {} } },
+        ctx: {
+          get: (name) => (name === 'permissionPresets' ? { current: () => 'workspace-write' } : undefined),
+          tools: { restrict: () => () => {} },
+        },
       };
       const subId = randomUUID();
       const subAgent = {
@@ -588,7 +592,9 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
         let disposed = 0;
         const agent = {
           id,
+          session: { id },
           ctx: {
+            get: (name) => (name === 'permissionPresets' ? { current: () => 'workspace-write' } : undefined),
             tools: {
               restrict(filter) {
                 restricted.push(filter);
