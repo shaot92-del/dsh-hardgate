@@ -392,12 +392,71 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
     assert.equal(getAnon.json.activeTeamSessions, undefined);
     assert.equal(getAnon.json.live, undefined);
 
-    const postNoOrigin = await callRoute({
+    const postBadOrigin = await callRoute({
+      method: 'POST',
+      headers: { origin: ['https:', '//evil.example'].join(''), 'x-dsh-hardgate-ui': '1' },
+      body: { sessionId: 'future-s', mode: 'team' },
+    });
+    assert.equal(postBadOrigin.status, 403);
+
+    const postNoUiHeader = await callRoute({
+      method: 'POST',
+      headers: {},
+      body: { sessionId: 'future-s', mode: 'team' },
+    });
+    assert.equal(postNoUiHeader.status, 403);
+
+    const postDesktopNoOrigin = await callRoute({
       method: 'POST',
       headers: { 'x-dsh-hardgate-ui': '1' },
-      body: { sessionId: 'future-s', mode: 'solo' },
+      body: { sessionId: 'desktop-s', mode: 'team' },
     });
-    assert.equal(postNoOrigin.status, 403);
+    assert.equal(postDesktopNoOrigin.status, 200);
+    assert.equal(postDesktopNoOrigin.json.mode, 'team');
+
+    // 全局默认 solo 时，空白会话预置为 team 后仍可点回 solo
+    let soloRouteHandler = null;
+    applyPlugin(
+      {
+        tools: { register: () => () => {} },
+        on: () => () => {},
+        inject: (deps, cb) => {
+          if (Array.isArray(deps) && deps.includes('webServer')) {
+            cb({
+              webServer: {
+                register: (def) => {
+                  soloRouteHandler = def.handler;
+                  return () => {};
+                },
+              },
+              effect: () => {},
+            });
+          }
+          return { dispose: () => {} };
+        },
+      },
+      { projectRoot: root, mode: 'solo' },
+    );
+    const callSoloRoute = async (req) => {
+      let status = 0;
+      let body = '';
+      await soloRouteHandler(req, { writeHead: (c) => { status = c; }, end: (t) => { body = t; } });
+      return { status, json: JSON.parse(body || '{}') };
+    };
+    const preTeam = await callSoloRoute({
+      method: 'POST',
+      headers: { 'x-dsh-hardgate-ui': '1' },
+      body: { sessionId: 'blank-s', mode: 'team' },
+    });
+    assert.equal(preTeam.status, 200);
+    assert.equal(preTeam.json.mode, 'team');
+    const revertSolo = await callSoloRoute({
+      method: 'POST',
+      headers: { 'x-dsh-hardgate-ui': '1' },
+      body: { sessionId: 'blank-s', mode: 'solo' },
+    });
+    assert.equal(revertSolo.status, 200);
+    assert.equal(revertSolo.json.mode, 'solo');
 
     const postPrearmSolo = await callRoute({
       method: 'POST',
