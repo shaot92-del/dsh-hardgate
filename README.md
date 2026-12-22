@@ -48,7 +48,8 @@ npx dsh-hardgate doctor --root /path/to/your-repo --plain
 # 一键生成验收契约模板（可选 web / plugin / doc，零手写 JSON）
 npx dsh-hardgate acceptance init --root /path/to/your-repo --template plugin
 
-# 发版前离线打包检查（防漏打入口文件、误带 .dsh/.env、版本与 tag 不一致）
+# 发版前真实打包检查：实际 npm pack 生成 tarball 到临时目录并安全解包，
+# 校验 package/LICENSE 与入口、清单一致性、敏感残留、版本与 tag（失败非零退出）
 npx dsh-hardgate check-pack --root /path/to/your-repo --plain
 
 # 一键生成默认规则与防假绿 GitHub Actions CI 模板
@@ -108,7 +109,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 ## 进阶与可选模块（默认低打扰）
 
 - **团队角色边界（LR-01）**：仅在 `mode: 'team'` 下生效，通过 `actx.tools.restrict` 隐藏主控的写入工具；命令拆解采用引号感知分段作为最后兜底（`team` 模式下主控默认保留 `pwsh` 供只读检查，但不是操作系统级进程沙箱；如需彻底禁用终端，可把 `pwsh` 加入 `roles.lead.denyTools`）。
-- **防泄密扫描（LR-05）**：扫描证据/日志/备份目录，高危凭据默认 `BLOCK`（输出自动打码），个人路径与内网 IP 默认 `WARN`。
+- **防泄密扫描（LR-05）**：扫描证据/日志/备份目录，高危凭据默认 `BLOCK`（输出自动打码），个人路径与内网 IP 默认 `WARN`。扫描因符号链接、超大文件、二进制、不可读文件/目录或特殊文件而跳过任何内容时（`skippedFiles > 0`），按 fail-closed 返回 `BLOCK` 并附 `reason` / `skipDetails`，不会静默 PASS；配置中的 `ignorePaths` 属于显式排除项，单独计入 `ignoredFiles`。
 - **汇报要素提醒（LR-04 / LR-08）**：默认降级为 `WARN` 提醒（仅在显式配置 `action: "block"` 时阻断）。
 - **豁免台账（LR-06）与规则防截断（MEMORY-GUARD）**：按需启用，适合重流程项目。
 - **语义终审提示词（`hardgate_semantic_prompt`）**：机械层通过后生成与主控上下文隔离的只读终审指令，支持 `audience: "plain"` 输出面向非程序员的大白话盲审版本。
@@ -119,13 +120,16 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 2. 若不存在，回退解析仓库根目录 `AGENTS.md` 中的 `<!-- dsh-hardgate:start --> ... <!-- dsh-hardgate:end -->`（或 ```` ```json dsh-hardgate ```` 代码块）。
 3. 若两者都不存在，自动启用内置安全默认规则。
 
+仓库级配置（`.dsh-gates.json` 或 `AGENTS.md` 内嵌块）**只能收紧、不能削弱**内置安全基线：`secrets.action` 必须为 `block`、`secrets.enabled` / 各项检测与 `maxFileBytes` 不得放宽、`ignorePaths` 不得新增；默认基线数组只能追加、不能清空或用子集替换，且不得含空白项——包括 `secrets.scanDirs` / `patterns`、`roles.lead.denyTools` / `denyCommands`、`phraseLinter.absoluteClaims` 与 `apologyCheck` 的 `triggers` / `requiredFields`、`fileGuard.protectedPaths` / `immutablePaths` / `approvablePaths`、`antiFakeGreen.testFilePatterns`、`memoryGuard.files`、`semanticReview.checklist`。`fileGuard` / `antiFakeGreen` / `waivers` / `phraseLinter` / `memoryGuard` / `semanticReview` / `acceptance` 的安全开关不得关闭，且 `approvablePaths` 不得把 `immutablePaths` 变为可审批，`memoryGuard` 上限不得比默认宽松；`waivers.ledgerPath` 与 `acceptance.filePath` 不得偏离默认路径，防止重定向绕过默认台账或外部验收契约。`nonCredentialAction: "block"`、`humanApproval: "deny"`、`phraseLinter.action` / `memoryGuard.action: "block"`、`waivers.requireLedgerFile: true`、追加扫描目录/pattern/角色限制或更严格上限等合法收紧允许。削弱配置会产生明确的校验错误，且整份配置不被采用、回落安全内置默认。
+
 ## 运行本仓库自测
 
-当前 `v0.2.2` 基线包含 **66 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`，以及 `v0.2.2` 权限预设硬阻断、哈希链与消除误报回归测试）：
+当前 `v0.2.2` 基线包含 **79 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`，以及 `v0.2.2` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试）：
 
 ```bash
 npm test
 npm run gate
+npm run pack-check
 ```
 
 ## 许可证与 deClauded

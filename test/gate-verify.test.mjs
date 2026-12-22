@@ -85,6 +85,42 @@ describe('gate-verify & semantic-prompt & CLI', () => {
     assert.ok(sem.prompt.includes('LR-03'));
   });
 
+  it('仓库配置削弱 secrets.scanDirs 被拒并回落默认扫描目录：logs 中合成凭据仍触发 LR-05 BLOCK', () => {
+    const secretVal = 'sk-SyntheticScanDirsProbe1234567890';
+    for (const scanDirs of [[], ['docs/nonexistent']]) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-scan-dirs-'));
+      try {
+        initTempGitRepo(dir);
+        fs.writeFileSync(
+          path.join(dir, '.dsh-gates.json'),
+          JSON.stringify({ mode: 'team', secrets: { scanDirs } }),
+          'utf8',
+        );
+        fs.mkdirSync(path.join(dir, 'logs'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'logs', 'leak.txt'), `token=${secretVal}\n`, 'utf8');
+
+        const report = runGateVerify({ projectRoot: dir });
+        assert.equal(report.verdict, 'BLOCK', `scanDirs=${JSON.stringify(scanDirs)} 不得返回 PASS`);
+        assert.ok(
+          report.blockingReasons.some((r) => r.includes('[CONFIG]') && r.includes('secrets.scanDirs')),
+          '削弱 scanDirs 必须留下明确的配置校验阻断原因',
+        );
+        assert.ok(
+          report.blockingReasons.some((r) => r.includes('[LR-05]') && r.includes('高危凭据')),
+          '回落默认后必须实际扫描 logs 并因合成凭据命中 BLOCK',
+        );
+        assert.equal(report.checks.secrets.status, 'BLOCK');
+        assert.ok(report.checks.secrets.scannedFiles >= 1, '至少应扫描 logs/leak.txt');
+        assert.ok(report.checks.secrets.scannedTargets.includes('logs'), '默认 logs 目录必须仍在扫描目标中');
+        assert.ok(report.checks.secrets.blockingCount >= 1);
+        assert.ok(report.checks.secrets.findings.length >= 1);
+        assert.equal(JSON.stringify(report).includes(secretVal), false, '报告不得泄漏凭据明文');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
   it('独立 CLI init 与 verify 在有效 git 仓返回 0，在非 git 仓 Fail-Closed 返回 2', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-cli-'));
     const cliPath = path.resolve('bin/dsh-hardgate.mjs');

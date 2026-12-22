@@ -40,13 +40,16 @@
   "scripts": {
     "test": "node --test \"test/*.test.mjs\"",
     "verify": "node bin/dsh-hardgate.mjs verify --root .",
-    "gate": "npm test && npm run verify"
+    "gate": "npm test && npm run verify",
+    "pack-check": "node bin/dsh-hardgate.mjs check-pack --root .",
+    "prepublishOnly": "npm run gate && npm run pack-check"
   },
   "files": [
     "bin/",
     "lib/",
     "schemas/",
     "cordis.patch.yml",
+    "LICENSE",
     "README.md"
   ],
   "keywords": [

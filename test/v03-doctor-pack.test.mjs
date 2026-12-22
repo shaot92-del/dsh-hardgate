@@ -120,6 +120,7 @@ describe('v0.3 M1 + M2：零手写配置向导（doctor / acceptance init）与�
         expectedTag: 'v0.2.0',
       });
       assert.equal(bad.status, 'BLOCK');
+      assert.equal(bad.licenseCheck.status, 'BLOCK');
       assert.ok(bad.missingEntries.includes('bin/cli.mjs'));
       assert.ok(bad.missingEntries.includes('lib/client.js'));
       assert.equal(bad.forbiddenFiles.length, 2);
@@ -129,16 +130,130 @@ describe('v0.3 M1 + M2：零手写配置向导（doctor / acceptance init）与�
       assert.match(badMd, /误带敏感\/内部文件/);
 
       const good = checkPackIntegrity(pkgDir, {
-        packFilesOverride: ['package.json', 'lib/index.js', 'lib/client.js', 'bin/cli.mjs', 'README.md'],
+        packFilesOverride: ['package.json', 'lib/index.js', 'lib/client.js', 'bin/cli.mjs', 'LICENSE', 'README.md'],
         expectedTag: 'v0.3.0',
       });
       assert.equal(good.status, 'PASS');
+      assert.equal(good.licenseCheck.status, 'PASS');
       assert.equal(good.missingEntries.length, 0);
       assert.equal(good.forbiddenFiles.length, 0);
       assert.match(formatPackGuardMarkdown(good), /打包检查通过/);
     } finally {
       fs.rmSync(noPkgDir, { recursive: true, force: true });
       fs.rmSync(pkgDir, { recursive: true, force: true });
+    }
+  });
+
+  it('真实 npm pack 生成 tarball 并解包校验：LICENSE 非空通过、缺失或为空均 BLOCK', () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-pack-license-'));
+    try {
+      const pkgDir = path.join(parent, 'pkg');
+      fs.mkdirSync(pkgDir);
+      fs.writeFileSync(path.join(pkgDir, 'index.js'), 'export const ok = true;\n', 'utf8');
+      fs.writeFileSync(path.join(pkgDir, 'LICENSE'), 'MIT License\n\nCopyright (c) 2026 demo\n', 'utf8');
+      const writePkg = (files) =>
+        fs.writeFileSync(
+          path.join(pkgDir, 'package.json'),
+          JSON.stringify({
+            name: 'license-check-demo',
+            version: '1.0.0',
+            main: './index.js',
+            files,
+          }),
+          'utf8',
+        );
+
+      // npm 会自动打包 LICENSE（即便未列在 files 白名单）：以真实 tarball 解包结果为准 → PASS
+      writePkg(['index.js']);
+      const packed = checkPackIntegrity(pkgDir, { expectedTag: 'v1.0.0' });
+      assert.equal(packed.status, 'PASS');
+      assert.equal(packed.skipped, false);
+      assert.equal(packed.unpackedVerified, true);
+      assert.equal(packed.unpackMode, 'tarball');
+      assert.match(packed.tarball.filename, /\.tgz$/);
+      assert.ok(packed.tarball.sizeBytes > 0);
+      assert.equal(packed.tarball.packListedFiles, packed.tarball.unpackedFiles);
+      assert.equal(packed.packedCount, packed.tarball.unpackedFiles);
+      assert.equal(packed.licenseCheck.status, 'PASS');
+      assert.match(packed.licenseCheck.message, /package\/LICENSE 存在且非空/);
+      assert.equal(packed.missingEntries.includes('index.js'), false);
+      const passMd = formatPackGuardMarkdown(packed);
+      assert.match(passMd, /打包检查通过/);
+      assert.match(passMd, /真实 tarball 解包校验/);
+
+      // 虚拟清单（packFilesOverride）缺少 LICENSE → 负向拦截
+      const virtual = checkPackIntegrity(pkgDir, {
+        packFilesOverride: ['package.json', 'index.js'],
+        expectedTag: 'v1.0.0',
+      });
+      assert.equal(virtual.status, 'BLOCK');
+      assert.equal(virtual.licenseCheck.status, 'BLOCK');
+      assert.match(virtual.licenseCheck.message, /缺少 LICENSE/);
+
+      // 真实打包：LICENSE 文件不存在 → 解包后缺失 BLOCK
+      fs.rmSync(path.join(pkgDir, 'LICENSE'));
+      writePkg(['index.js', 'LICENSE']);
+      const missing = checkPackIntegrity(pkgDir, { expectedTag: 'v1.0.0' });
+      assert.equal(missing.status, 'BLOCK');
+      assert.equal(missing.unpackedVerified, true);
+      assert.equal(missing.licenseCheck.status, 'BLOCK');
+      assert.match(missing.licenseCheck.message, /缺失/);
+      const missingMd = formatPackGuardMarkdown(missing);
+      assert.match(missingMd, /打包检查已拦下/);
+      assert.match(missingMd, /LICENSE/);
+      assert.match(missingMd, /真实 tarball 解包校验/);
+
+      // 真实打包：LICENSE 为空文件 → BLOCK
+      fs.writeFileSync(path.join(pkgDir, 'LICENSE'), '   \n\t\n', 'utf8');
+      const empty = checkPackIntegrity(pkgDir, { expectedTag: 'v1.0.0' });
+      assert.equal(empty.status, 'BLOCK');
+      assert.equal(empty.unpackedVerified, true);
+      assert.equal(empty.licenseCheck.status, 'BLOCK');
+      assert.match(empty.licenseCheck.message, /为空/);
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('真实 tarball 解包后拦截禁止脏文件（docs/issues/）与本机敏感路径，且报告打码', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-pack-dirty-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'docs', 'issues'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'index.js'), 'export default 1;\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'LICENSE'), 'MIT License\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'docs', 'issues', 'internal.md'), '# internal issue\n', 'utf8');
+
+      const dirtyPkg = {
+        name: 'dirty-pack-demo',
+        version: '1.0.0',
+        main: './index.js',
+        files: ['index.js', 'LICENSE', 'docs/issues/'],
+      };
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(dirtyPkg), 'utf8');
+      const dirty = checkPackIntegrity(dir, { expectedTag: 'v1.0.0' });
+      assert.equal(dirty.status, 'BLOCK');
+      assert.equal(dirty.unpackedVerified, true);
+      assert.equal(dirty.unpackMismatch.onlyInPackList.length, 0);
+      assert.equal(dirty.unpackMismatch.onlyInTarball.length, 0);
+      assert.ok(dirty.forbiddenFiles.some((f) => f.file === 'docs/issues/internal.md'));
+      assert.match(dirty.reason, /误带禁止\/敏感文件/);
+      assert.match(formatPackGuardMarkdown(dirty), /误带敏感\/内部文件：docs\/issues\/internal\.md/);
+
+      // 清掉脏文件后，在入口源码里放入本机用户目录绝对路径：解包内容扫描必须拦下并打码
+      fs.rmSync(path.join(dir, 'docs'), { recursive: true, force: true });
+      const userPath = ['C:', 'Users', 'AliceDev', 'notes.txt'].join('\\');
+      fs.writeFileSync(path.join(dir, 'index.js'), `export const leaked = '${userPath}';\n`, 'utf8');
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ ...dirtyPkg, files: ['index.js', 'LICENSE'] }), 'utf8');
+      const sensitive = checkPackIntegrity(dir, { expectedTag: 'v1.0.0' });
+      assert.equal(sensitive.status, 'BLOCK');
+      assert.equal(sensitive.unpackedVerified, true);
+      assert.ok(sensitive.contentFindings.length >= 1);
+      assert.equal(sensitive.contentFindings[0].file, 'index.js');
+      assert.equal(sensitive.contentFindings[0].rule, '本机用户目录绝对路径');
+      assert.equal(JSON.stringify(sensitive).includes(userPath), false);
+      assert.match(sensitive.reason, /解包内容中发现/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 

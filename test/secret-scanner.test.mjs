@@ -65,8 +65,128 @@ describe('secret-scanner (LR-05)', () => {
       assert.equal(res.status, 'BLOCK');
       assert.equal(res.scannedFiles, 1);
       assert.equal(res.skippedFiles, 1);
+      assert.equal(res.skipDetails.length, 1);
+      assert.equal(res.skipDetails[0].code, 'binary');
+      assert.match(res.reason, /fail-closed/);
       assert.equal(res.findings.length, 1);
       assert.equal(res.findings[0].ruleId, 'LR-05');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('无敏感命中的跳过场景也必须 fail-closed 返回 BLOCK：符号链接 / 超大文件 / 二进制', () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-sec-skip-'));
+    const dir = path.join(parent, 'project');
+    const scanDir = path.join(dir, 'release-evidence-skip');
+    fs.mkdirSync(scanDir, { recursive: true });
+    try {
+      const outside = path.join(parent, 'outside');
+      fs.mkdirSync(outside, { recursive: true });
+      fs.writeFileSync(path.join(outside, 'clean.txt'), 'nothing sensitive here\n');
+      fs.symlinkSync(outside, path.join(scanDir, 'linked-dir'), process.platform === 'win32' ? 'junction' : 'dir');
+      assert.equal(fs.lstatSync(path.join(scanDir, 'linked-dir')).isSymbolicLink(), true);
+
+      const linkRes = scanDirectoriesForSecrets(dir, DEFAULT_CONFIG.secrets);
+      assert.equal(linkRes.status, 'BLOCK');
+      assert.equal(linkRes.findings.length, 0);
+      assert.equal(linkRes.scannedFiles, 0);
+      assert.equal(linkRes.skippedFiles, 1);
+      assert.equal(linkRes.skipDetails[0].code, 'symbolic-link');
+      assert.match(linkRes.skipDetails[0].path, /release-evidence-skip\/linked-dir$/);
+      assert.match(linkRes.reason, /跳过 1 个/);
+      assert.match(linkRes.reason, /fail-closed/);
+
+      fs.unlinkSync(path.join(scanDir, 'linked-dir'));
+      fs.writeFileSync(path.join(scanDir, 'huge.txt'), 'a'.repeat(DEFAULT_CONFIG.secrets.maxFileBytes + 16));
+      const largeRes = scanDirectoriesForSecrets(dir, DEFAULT_CONFIG.secrets);
+      assert.equal(largeRes.status, 'BLOCK');
+      assert.equal(largeRes.findings.length, 0);
+      assert.equal(largeRes.scannedFiles, 0);
+      assert.equal(largeRes.skippedFiles, 1);
+      assert.equal(largeRes.skipDetails[0].code, 'too-large');
+      assert.match(largeRes.reason, /too-large×1/);
+
+      fs.rmSync(path.join(scanDir, 'huge.txt'));
+      fs.writeFileSync(path.join(scanDir, 'blob.bin'), Buffer.from([0x00, 0x01, 0x02, 0x03]));
+      const binRes = scanDirectoriesForSecrets(dir, DEFAULT_CONFIG.secrets);
+      assert.equal(binRes.status, 'BLOCK');
+      assert.equal(binRes.findings.length, 0);
+      assert.equal(binRes.scannedFiles, 0);
+      assert.equal(binRes.skippedFiles, 1);
+      assert.equal(binRes.skipDetails[0].code, 'binary');
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('不可读文件与不可读目录的跳过同样计为 BLOCK，且保留已有凭据命中的打码 findings', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-sec-unreadable-'));
+    try {
+      const scanDir = path.join(dir, 'release-evidence-unreadable');
+      fs.mkdirSync(scanDir);
+      const fakeKey = 'sk-proj_LiveSecretToken000000123456';
+      fs.writeFileSync(path.join(scanDir, 'leak.txt'), `apiKey = "${fakeKey}"\n`);
+      fs.writeFileSync(path.join(scanDir, 'locked.txt'), 'clean content\n');
+      fs.mkdirSync(path.join(scanDir, 'locked-dir'));
+      fs.writeFileSync(path.join(scanDir, 'locked-dir', 'inside.txt'), 'clean\n');
+
+      const originalReadFileSync = fs.readFileSync;
+      const originalReaddirSync = fs.readdirSync;
+      fs.readFileSync = function patchedReadFileSync(target, ...args) {
+        if (String(target).endsWith('locked.txt')) {
+          const err = new Error('EACCES: permission denied');
+          err.code = 'EACCES';
+          throw err;
+        }
+        return originalReadFileSync.call(this, target, ...args);
+      };
+      fs.readdirSync = function patchedReaddirSync(target, ...args) {
+        if (String(target).endsWith('locked-dir')) {
+          const err = new Error('EACCES: permission denied');
+          err.code = 'EACCES';
+          throw err;
+        }
+        return originalReaddirSync.call(this, target, ...args);
+      };
+      let res;
+      try {
+        res = scanDirectoriesForSecrets(dir, DEFAULT_CONFIG.secrets);
+      } finally {
+        fs.readFileSync = originalReadFileSync;
+        fs.readdirSync = originalReaddirSync;
+      }
+
+      assert.equal(res.status, 'BLOCK');
+      assert.equal(res.scannedFiles, 1);
+      assert.equal(res.skippedFiles, 2);
+      assert.deepEqual(
+        res.skipDetails.map((item) => item.code).sort(),
+        ['unreadable-directory', 'unreadable-file'],
+      );
+      assert.equal(res.findings.length, 1);
+      assert.equal(res.blockingCount, 1);
+      assert.equal(JSON.stringify(res).includes(fakeKey), false);
+      assert.match(res.reason, /跳过 2 个/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('配置声明的 ignorePaths 是显式排除项，不计入 skippedFiles，不触发 fail-closed', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-sec-ignore-'));
+    try {
+      const evDir = path.join(dir, 'release-evidence-ok');
+      fs.mkdirSync(path.join(evDir, 'test'), { recursive: true });
+      fs.writeFileSync(path.join(evDir, 'clean.txt'), 'clean text\n');
+      fs.writeFileSync(path.join(evDir, 'test', 'ignored.txt'), 'also clean\n');
+      const res = scanDirectoriesForSecrets(dir, DEFAULT_CONFIG.secrets);
+      assert.equal(res.status, 'PASS');
+      assert.equal(res.scannedFiles, 1);
+      assert.equal(res.skippedFiles, 0);
+      assert.equal(res.ignoredFiles, 1);
+      assert.deepEqual(res.skipDetails, []);
+      assert.equal(res.reason, undefined);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
