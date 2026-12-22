@@ -42,6 +42,18 @@ npx dsh-hardgate verify --root /path/to/your-repo --plain
 # 机械门禁通过后，生成给独立第三方 AI 交叉验收的大白话盲审指令
 npx dsh-hardgate review-prompt --root /path/to/your-repo --plain
 
+# 一键环境体检（只读：查 git、配置、验收契约、审计账本、CI 与 .gitignore）
+npx dsh-hardgate doctor --root /path/to/your-repo --plain
+
+# 一键生成验收契约模板（可选 web / plugin / doc，零手写 JSON）
+npx dsh-hardgate acceptance init --root /path/to/your-repo --template plugin
+
+# 发版前离线打包检查（防漏打入口文件、误带 .dsh/.env、版本与 tag 不一致）
+npx dsh-hardgate check-pack --root /path/to/your-repo --plain
+
+# 一键生成默认规则与防假绿 GitHub Actions CI 模板
+npx dsh-hardgate init --ci --root /path/to/your-repo
+
 # 单独检查密钥、汇报文本、豁免台账或 git diff
 npx dsh-hardgate scan-secrets --root /path/to/your-repo --dirs release-evidence-1.0,logs
 npx dsh-hardgate check-text docs/release-report.md --root /path/to/your-repo
@@ -109,7 +121,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 
 ## 运行本仓库自测
 
-当前 `v0.2.0` 基线包含 **51 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试）：
+当前 `v0.2.1` 基线包含 **55 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试，以及 `doctor` / `acceptance init` / `check-pack` / `init --ci`）：
 
 ```bash
 npm test
