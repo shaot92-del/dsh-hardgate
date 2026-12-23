@@ -139,7 +139,7 @@ describe('v0.2 用户自定验收契约 + 大白话监工报告 + 第三方大�
       fs.writeFileSync(path.join(dir, 'dist/export.html'), '<h1>Export</h1>', 'utf8');
       const passReport = runGateVerify({ projectRoot: dir });
       assert.equal(passReport.verdict, 'PASS');
-      assert.equal(passReport.plainReport.verdictLabel, '通过');
+      assert.equal(passReport.plainReport.verdictLabel, '部分未核验');
       const rebuilt = buildPlainReport(passReport);
       assert.equal(rebuilt.manualChecklist.length, 1);
 

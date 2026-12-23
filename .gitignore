@@ -10,3 +10,5 @@ HARDGATE_RC4_FIX_BRIEF.md
 docs/issues/
 .DS_Store
 Thumbs.db
+.env
+.env.*

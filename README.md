@@ -5,22 +5,25 @@
 > **给不会编程的人用的 AI 监工：AI 说做完了，它替你验收是不是真做完了。**
 > 一句话原则：**不让 AI 自己给自己判卷，也不让它改卷子的评分标准。**
 
-不会写代码的人用 AI 搭产品时，最难辨别的是 AI 一句“全部通过”——它可能为了过关偷偷删掉了检查项，或者顺手改了你的规则文件。`dsh-hardgate` 是零外部依赖的本地机械监工（目前提供独立 CLI 与 DeepSeek Harness `0.3.0-rc.4+` 插件两种用法），用客观证据替你盯住结果。
+不会写代码的人用 AI 搭产品时，最难辨别的是 AI 一句“全部通过”——它可能为了过关偷偷删掉了检查项，或者顺手改了你的规则文件。`dsh-hardgate` 是零外部依赖的本地机械监工（提供独立 CLI 与 DeepSeek Harness `0.3.0-rc.4+` 插件两种用法），用客观证据替你盯住结果。
 
-## 它主要替你守住 3 件事
+## 它主要替你守住 4 件事
 
 1. **不让 AI 改评分标准（规则自保护 + 人类一次性确认）**
    - 硬底线文件（`.git`、`cordis.patch.yml`、`.dsh/audit.jsonl`）：始终拦截，不弹窗。
-   - 规则文件（`.dsh-gates.json`、`AGENTS.md`、`docs/waivers.json`）：AI 想改时你不用自己打开 TXT 手改；主对话会触发宿主原生一次性审批弹窗（仅“允许一次 / 拒绝”，无“始终允许”）。点允许后自动记入 `.dsh/audit.jsonl`，体检报告会标出 `HUMAN_OVERRIDE ×N`。
+   - 规则与验收文件（`.dsh-gates.json`、`.dsh-acceptance.json`、`AGENTS.md`、`docs/waivers.json`）：子代理改直接硬拒；主对话想改时会触发宿主原生一次性审批弹窗（仅“允许一次 / 拒绝”，无“始终允许”）。点允许后自动记入 `.dsh/audit.jsonl`，体检报告会标出 `HUMAN_OVERRIDE ×N`。
    - 外部绕过篡改：插件启动时记录受保护文件 SHA-256 基线，运行中若被偷偷改动直接报 `TAMPER_DETECTED`。
 2. **不让 AI 删测试“造假绿”（反假绿）**
    - 启动时锁定 `sessionBaseSha` 作为比对基准，防止 AI “先 `git commit` 洗白”。
    - 检查测试文件是否净删断言、注释断言、或新增 `.skip` / `.only` / `xit` / `it.todo` 等跳过标记（支持中文文件名、`--no-renames` 与未跟踪测试文件）。
    - 非 git 仓或基准引用无效时直接判 `BLOCK`，绝不静默放行。
-3. **给你看懂的大白话结论**
-   - 体检工具（`hardgate_verify`）会直接吐出通俗中文结论（如*“AI 嘴上说做完了，但它在某文件里删掉了原有检查项，不能算通过”*），同时保留结构化字段、SHA 基准与审计记录方便核对。
+3. **你可以自己定“什么才算真做完”（自定义验收契约）**
+   - 在项目根目录放一份 `.dsh-acceptance.json`（或在 `.dsh-gates.json` 的 `acceptance.items` 中配置），支持 `file_exists`、`file_contains`、`file_not_contains`（0-Token 机械核对，含路径越界拦截）和 `manual`（人工 / 独立第三方核对清单）。
+4. **给你看懂的大白话体检单 + 现成返工指令**
+   - `hardgate_verify` 和 CLI `verify --plain` 直接输出红绿灯结论（`✅ 通过` / `⚠️ 有提醒` / `🛑 已拦下`）和逐项人话体检卡；被拦下时自动生成一段**可直接复制发给干活 AI 的返工指令**。
+   - 机械门禁过关后，可用 `review-prompt --plain` 一键生成独立第三方盲审提示词（自动带上你的 `manual` 人工核对清单）。
 
-> **能力说明**：零散的防泄密、TDD Guard、git hook 工具一直存在；本项目的定位是把“防改规则 + 防删断言 + 证据绑定 SHA + 人类一次性确认 + 大白话验收”打包成一个开箱即用的闭环。内核零外部依赖且不 import `@deepseek-ai/*`，DSH 只是第一个接入宿主。
+> **能力与边界说明**：本项目初衷是**把 `AGENTS.md` 里的软约定变成零依赖的硬门禁**（防忘规矩、防改评分标准、防删断言造假绿、防漏密钥），**不是操作系统级安全沙箱**，也不承诺在任意图灵完备 Shell 下绝对防住恶意对抗。高安全隔离场景请配合 OS 权限、容器或服务端 CI 门禁使用。内核零外部依赖且不 import `@deepseek-ai/*`，DSH 只是第一个接入宿主。
 
 ## 快速开始
 
@@ -28,19 +31,50 @@
 
 ```bash
 # 在目标仓库生成默认 .dsh-gates.json
-node bin/dsh-hardgate.mjs init --root /path/to/your-repo
+npx dsh-hardgate init --root /path/to/your-repo
 
-# 运行全量机械监工检查
-node bin/dsh-hardgate.mjs verify --root /path/to/your-repo
+# 运行全量机械监工检查（JSON 输出，适合脚本与 CI）
+npx dsh-hardgate verify --root /path/to/your-repo
+
+# 输出面向非程序员的大白话红绿灯体检单 + 返工指令
+npx dsh-hardgate verify --root /path/to/your-repo --plain
+
+# 机械门禁通过后，生成给独立第三方 AI 交叉验收的大白话盲审指令
+npx dsh-hardgate review-prompt --root /path/to/your-repo --plain
+
+# 一键环境体检（只读：查 git、配置、验收契约、审计账本、CI 与 .gitignore）
+npx dsh-hardgate doctor --root /path/to/your-repo --plain
+
+# 一键生成验收契约模板（可选 web / plugin / doc，零手写 JSON）
+npx dsh-hardgate acceptance init --root /path/to/your-repo --template plugin
+
+# 发版前真实打包检查：实际 npm pack 生成 tarball 到临时目录并安全解包，
+# 校验 package/LICENSE 与入口、清单一致性、敏感残留、版本与 tag（失败非零退出）
+npx dsh-hardgate check-pack --root /path/to/your-repo --plain
+
+# 一键生成默认规则与防假绿 GitHub Actions CI 模板
+npx dsh-hardgate init --ci --root /path/to/your-repo
 
 # 单独检查密钥、汇报文本、豁免台账或 git diff
-node bin/dsh-hardgate.mjs scan-secrets --root /path/to/your-repo --dirs release-evidence-1.0,logs
-node bin/dsh-hardgate.mjs check-text docs/release-report.md --root /path/to/your-repo
-node bin/dsh-hardgate.mjs check-waivers --root /path/to/your-repo
-node bin/dsh-hardgate.mjs check-diff --root /path/to/your-repo
+npx dsh-hardgate scan-secrets --root /path/to/your-repo --dirs release-evidence-1.0,logs
+npx dsh-hardgate check-text docs/release-report.md --root /path/to/your-repo
+npx dsh-hardgate check-waivers --root /path/to/your-repo
+npx dsh-hardgate check-diff --root /path/to/your-repo
 ```
 
 退出码约定：`0` 表示通过（`PASS` / `WARN`），`2` 表示阻断（`BLOCK`）。
+
+**可选：自定义验收契约（`.dsh-acceptance.json` 示例）**
+
+```json
+{
+  "items": [
+    { "id": "A1", "title": "必须交付成品页面", "type": "file_exists", "path": "dist/index.html" },
+    { "id": "A2", "title": "不能残留 TODO 占位符", "type": "file_not_contains", "path": "dist/index.html", "pattern": "TODO" },
+    { "id": "A3", "title": "手机端排版不溢出", "type": "manual" }
+  ]
+}
+```
 
 ### 2. 作为 DSH 插件安装（`0.3.0-rc.4+`）
 
@@ -62,21 +96,23 @@ node bin/dsh-hardgate.mjs check-diff --root /path/to/your-repo
 
 3. 重启 DSH Host 后调用 `hardgate_status`，确认 `agent/created 监听=root`、`restrictBroken=false`、`可选 pre-execute 钩子=root`、`sessionBaseSha` 已锁定即表示就绪。
 
-### 3. 单会话动态切换（`/hardgate` 斜杠命令，仅人类可调用）
+### 3. 单会话一键开关与动态切换（v0.2，仅人类可操作）
 
-全局默认保持 `solo`，日常聊天与轻活不受影响；某一个对话需要多代理分工时，直接在该对话输入框敲：
+全局默认保持 `solo`，日常聊天与轻活不受影响。某一个对话需要多代理分工时，有两种等效方式（**只锁当前这一个对话，其他并发对话不受影响**）：
 
-- `/hardgate team`：仅将**当前对话**切换为 `team` 模式并禁用主控写文件与跑测工具，其他并发对话不受影响。
-- `/hardgate status`：查看当前对话模式、全局默认模式与 `sessionBaseSha`。
-- `/hardgate solo`：仅恢复**当前对话**为 `solo` 模式，反假绿、规则自保护与原生审批弹窗依然生效。
+- **可视化一键按钮（推荐）**：对话输入框左侧（`conversation.input.left`）提供 `🛡️ 铁走廊: solo` / `🔒 铁走廊: team` 胶囊按钮，点击即可切换；刚新建的空白对话也能提前点击预锁定，首条消息触发 `agent/created` 后自动生效。
+- **斜杠命令（兜底 / 快捷输入）**：
+  - `/hardgate team`：仅将**当前对话**切换为 `team` 模式并禁用主控写文件与跑测工具。
+  - `/hardgate status`：查看当前对话模式、全局默认模式与 `sessionBaseSha`。
+  - `/hardgate solo`：仅恢复**当前对话**为 `solo` 模式，反假绿、规则自保护与原生审批弹窗依然生效。
 
 ## 进阶与可选模块（默认低打扰）
 
 - **团队角色边界（LR-01）**：仅在 `mode: 'team'` 下生效，通过 `actx.tools.restrict` 隐藏主控的写入工具；命令拆解采用引号感知分段作为最后兜底（`team` 模式下主控默认保留 `pwsh` 供只读检查，但不是操作系统级进程沙箱；如需彻底禁用终端，可把 `pwsh` 加入 `roles.lead.denyTools`）。
-- **防泄密扫描（LR-05）**：扫描证据/日志/备份目录，高危凭据默认 `BLOCK`（输出自动打码），个人路径与内网 IP 默认 `WARN`。
+- **防泄密扫描（LR-05）**：扫描证据/日志/备份目录，高危凭据默认 `BLOCK`（输出自动打码），个人路径与内网 IP 默认 `WARN`。扫描因符号链接、超大文件、二进制、不可读文件/目录或特殊文件而跳过任何内容时（`skippedFiles > 0`），按 fail-closed 返回 `BLOCK` 并附 `reason` / `skipDetails`，不会静默 PASS；配置中的 `ignorePaths` 属于显式排除项，单独计入 `ignoredFiles`。
 - **汇报要素提醒（LR-04 / LR-08）**：默认降级为 `WARN` 提醒（仅在显式配置 `action: "block"` 时阻断）。
 - **豁免台账（LR-06）与规则防截断（MEMORY-GUARD）**：按需启用，适合重流程项目。
-- **语义终审提示词（`hardgate_semantic_prompt`）**：机械层通过后生成与主控上下文隔离的只读终审指令。
+- **语义终审提示词（`hardgate_semantic_prompt`）**：机械层通过后生成与主控上下文隔离的只读终审指令，支持 `audience: "plain"` 输出面向非程序员的大白话盲审版本。
 
 ## 规则配置优先级
 
@@ -84,11 +120,16 @@ node bin/dsh-hardgate.mjs check-diff --root /path/to/your-repo
 2. 若不存在，回退解析仓库根目录 `AGENTS.md` 中的 `<!-- dsh-hardgate:start --> ... <!-- dsh-hardgate:end -->`（或 ```` ```json dsh-hardgate ```` 代码块）。
 3. 若两者都不存在，自动启用内置安全默认规则。
 
+仓库级配置（`.dsh-gates.json` 或 `AGENTS.md` 内嵌块）**只能收紧、不能削弱**内置安全基线：`secrets.action` 必须为 `block`、`secrets.enabled` / 各项检测与 `maxFileBytes` 不得放宽、`ignorePaths` 不得新增；默认基线数组只能追加、不能清空或用子集替换，且不得含空白项——包括 `secrets.scanDirs` / `patterns`、`roles.lead.denyTools` / `denyCommands`、`phraseLinter.absoluteClaims` 与 `apologyCheck` 的 `triggers` / `requiredFields`、`fileGuard.protectedPaths` / `immutablePaths` / `approvablePaths`、`antiFakeGreen.testFilePatterns`、`memoryGuard.files`、`semanticReview.checklist`。`fileGuard` / `antiFakeGreen` / `waivers` / `phraseLinter` / `memoryGuard` / `semanticReview` / `acceptance` 的安全开关不得关闭，且 `approvablePaths` 不得把 `immutablePaths` 变为可审批，`memoryGuard` 上限不得比默认宽松；`waivers.ledgerPath` 与 `acceptance.filePath` 不得偏离默认路径，防止重定向绕过默认台账或外部验收契约。`nonCredentialAction: "block"`、`humanApproval: "deny"`、`phraseLinter.action` / `memoryGuard.action: "block"`、`waivers.requireLedgerFile: true`、追加扫描目录/pattern/角色限制或更严格上限等合法收紧允许。削弱配置会产生明确的校验错误，且整份配置不被采用、回落安全内置默认。
+
 ## 运行本仓库自测
+
+当前 `v0.2.2` 基线包含 **79 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`，以及 `v0.2.2` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试）：
 
 ```bash
 npm test
 npm run gate
+npm run pack-check
 ```
 
 ## 许可证与 deClauded

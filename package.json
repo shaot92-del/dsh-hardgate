@@ -1,6 +1,6 @@
 {
   "name": "dsh-hardgate",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "description": "DSH 硬门禁管理员：面向 DeepSeek Harness 的零依赖工程治理与 0-Token 机械门禁插件",
   "type": "module",
   "repository": {
@@ -40,13 +40,16 @@
   "scripts": {
     "test": "node --test \"test/*.test.mjs\"",
     "verify": "node bin/dsh-hardgate.mjs verify --root .",
-    "gate": "npm test && npm run verify"
+    "gate": "npm test && npm run verify",
+    "pack-check": "node bin/dsh-hardgate.mjs check-pack --root .",
+    "prepublishOnly": "npm run gate && npm run pack-check"
   },
   "files": [
     "bin/",
     "lib/",
     "schemas/",
     "cordis.patch.yml",
+    "LICENSE",
     "README.md"
   ],
   "keywords": [
