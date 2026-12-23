@@ -47,6 +47,8 @@ jobs:
         run: npm test
       - name: Run dsh-hardgate self-check
         run: npm run verify
+      - name: Check package contents
+        run: npm run pack-check
       - name: CLI negative smoke check (it.skip must BLOCK)
         shell: bash
         run: |
