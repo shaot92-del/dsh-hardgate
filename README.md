@@ -1,5 +1,6 @@
 # dsh-hardgate（铁走廊 / Iron Corridor）
 
+[![CI](https://github.com/shaot92-del/dsh-hardgate/actions/workflows/ci.yml/badge.svg)](https://github.com/shaot92-del/dsh-hardgate/actions/workflows/ci.yml)
 [![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
 
 > **给不会编程的人用的 AI 监工：AI 说做完了，它替你验收是不是真做完了。**
@@ -124,7 +125,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 
 ## 运行本仓库自测
 
-当前 `v0.2.2` 基线包含 **79 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`，以及 `v0.2.2` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试）：
+当前 `v0.2.3` 基线包含 **87 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试）：
 
 ```bash
 npm test
