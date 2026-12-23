@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # 仅跟踪 GitHub Actions（工作流中的 Action 以 40 位 SHA 固定，由 Dependabot 统一升级）。
+  # 仅此一个生态；不启用 npm，也不使用 Renovate。
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"

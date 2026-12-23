@@ -1,0 +1,28 @@
+# CODEOWNERS — 门禁核心与发布入口的审计归属
+#
+# GitHub CODEOWNERS 采用「最后匹配的模式优先」（last match wins）：若有多条规则命中同一文件，
+# 以文件中位置最靠后的那条为准。新增规则时请把更具体的覆盖项放在后面。
+#
+# 本仓库为单人维护（@shaot92-del）。CODEOWNERS 仅用于自动请求审计提示 / 通知，
+# 不强制多人审批：单人维护下无法由第二人 approve，合并仍由仓库所有者负责。
+# 云端合并门禁以分支保护唯一 required check「ci」为准，不由 CODEOWNERS 代替。
+
+# 工作流、CI 门禁脚本与仓库治理配置（含本文件与 dependabot.yml）
+/.github/ @shaot92-del
+/scripts/ci/ @shaot92-del
+
+# 门禁核心实现
+/lib/guards/ @shaot92-del
+/lib/loader/ @shaot92-del
+/lib/tools/ @shaot92-del
+/lib/reporter/ @shaot92-del
+/lib/reviewer/ @shaot92-del
+/lib/templates/ @shaot92-del
+/lib/index.js @shaot92-del
+/lib/event-ctx.js @shaot92-del
+
+# 发布与接入入口
+/bin/ @shaot92-del
+/schemas/ @shaot92-del
+/package.json @shaot92-del
+/cordis.patch.yml @shaot92-del
