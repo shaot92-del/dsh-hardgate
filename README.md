@@ -95,7 +95,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
     reportPath: ''
 ```
 
-3. 重启 DSH Host 后调用 `hardgate_status`，确认 `agent/created 监听=root`、`restrictBroken=false`、`可选 pre-execute 钩子=root`、`sessionBaseSha` 已锁定即表示就绪。
+3. 重启 DSH Host 后调用 `hardgate_status`，确认 `agent/created 监听=root`、`restrictBroken=false`、`运行时 guard：supported=true` 且 `broken=false`、`可选 pre-execute 钩子=root`、`sessionBaseSha` 已锁定即表示就绪。
 
 ### 3. 单会话一键开关与动态切换（v0.2，仅人类可操作）
 
@@ -109,7 +109,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 
 ## 进阶与可选模块（默认低打扰）
 
-- **团队角色边界（LR-01）**：仅在 `mode: 'team'` 下生效，通过 `actx.tools.restrict` 隐藏主控的写入工具；命令拆解采用引号感知分段作为最后兜底（`team` 模式下主控默认保留 `pwsh` 供只读检查，但不是操作系统级进程沙箱；如需彻底禁用终端，可把 `pwsh` 加入 `roles.lead.denyTools`）。
+- **团队角色边界（LR-01）**：仅在 `mode: 'team'` 下生效，通过 `actx.tools.restrict` 隐藏继承的写入工具；DSH 0.3.0-rc.5 起 `restrict` 不会隐藏插件在 agent 自有作用域注册的工具（如作业板的 `sh_write` / `sh_run`），因此在同一作用域注册 `tools.guard` 做单调运行时拒绝，按 `exec.agent` 只拦截该受限会话的主控，子代理与其他会话放行。guard 注册失败时回滚 `restrict` 并报错，不进入半套 `team` 模式；`/hardgate solo` 与插件卸载会成对释放两者。`hardgate_status` 的 `runtimeGuardedSessions` / `restrictResidualVisibleTools` 会如实报告 guard 生效情况和 `restrict` 未隐藏的禁用工具。命令拆解采用引号感知分段作为最后兜底（`team` 模式下主控默认保留 `pwsh` 供只读检查，但不是操作系统级进程沙箱；如需彻底禁用终端，可把 `pwsh` 加入 `roles.lead.denyTools`）。
 - **防泄密扫描（LR-05）**：扫描证据/日志/备份目录，高危凭据默认 `BLOCK`（输出自动打码），个人路径与内网 IP 默认 `WARN`。扫描因符号链接、超大文件、二进制、不可读文件/目录或特殊文件而跳过任何内容时（`skippedFiles > 0`），按 fail-closed 返回 `BLOCK` 并附 `reason` / `skipDetails`，不会静默 PASS；配置中的 `ignorePaths` 属于显式排除项，单独计入 `ignoredFiles`。
 - **汇报要素提醒（LR-04 / LR-08）**：默认降级为 `WARN` 提醒（仅在显式配置 `action: "block"` 时阻断）。
 - **豁免台账（LR-06）与规则防截断（MEMORY-GUARD）**：按需启用，适合重流程项目。
@@ -125,7 +125,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 
 ## 运行本仓库自测
 
-当前 `v0.2.3` 基线包含 **87 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试）：
+当前 `v0.2.3` 基线包含 **92 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试，还有 DSH 0.3.0-rc.5 own-scope 工具的 guard 兜底、回滚、按会话释放与状态诚实探测回归测试）：
 
 ```bash
 npm test
