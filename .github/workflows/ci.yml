@@ -6,6 +6,12 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Trusted git base ref/SHA for test-integrity diff (optional; empty uses origin/<default branch>)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -102,3 +108,55 @@ jobs:
             fs.rmSync(tmp, { recursive: true, force: true });
           }
           NODE
+
+  test-integrity:
+    name: Test integrity (no weakened tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Set up Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Resolve trusted base
+        id: resolve-base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          DISPATCH_BASE_REF: ${{ inputs.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node scripts/ci/resolve-base.mjs
+      - name: Check diff for weakened or skipped tests
+        env:
+          BASE_SHA: ${{ steps.resolve-base.outputs.base }}
+        run: |
+          if [ -z "$BASE_SHA" ]; then
+            echo "::error::Trusted base SHA is empty; refusing to run check-diff against default HEAD"
+            exit 1
+          fi
+          node bin/dsh-hardgate.mjs check-diff --root . --base "$BASE_SHA"
+
+  ci:
+    name: ci
+    needs: [test, test-integrity]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - name: Set up Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Aggregate required job results (required check name is ci)
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/ci/aggregate.mjs
