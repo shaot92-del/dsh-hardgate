@@ -254,7 +254,7 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
     const blockCommentDiff = [
       'diff --git a/test/a.test.mjs b/test/a.test.mjs',
       '+++ b/test/a.test.mjs',
-      '+/* expect(x).toBe(1); */',
+      '+/' + '* expect(x).toBe(1); *' + '/',
     ].join('\n');
     const r1 = analyzeGitDiffForFakeGreen(blockCommentDiff, DEFAULT_CONFIG.antiFakeGreen);
     assert.equal(r1.status, 'BLOCK');
@@ -264,9 +264,9 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
       'diff --git a/test/b.test.mjs b/test/b.test.mjs',
       '+++ b/test/b.test.mjs',
       '-expect(x).toBe(1);',
-      '+/*',
+      '+/' + '*',
       '+ expect(x).toBe(1);',
-      '+*/',
+      '+*' + '/',
     ].join('\n');
     const rMulti = analyzeGitDiffForFakeGreen(multilineBlockDiff, DEFAULT_CONFIG.antiFakeGreen);
     assert.equal(rMulti.status, 'BLOCK');
