@@ -1,5 +1,6 @@
 # dsh-hardgate（铁走廊 / Iron Corridor）
 
+[![CI](https://github.com/shaot92-del/dsh-hardgate/actions/workflows/ci.yml/badge.svg)](https://github.com/shaot92-del/dsh-hardgate/actions/workflows/ci.yml)
 [![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
 
 > **给不会编程的人用的 AI 监工：AI 说做完了，它替你验收是不是真做完了。**
@@ -24,6 +25,8 @@
    - 机械门禁过关后，可用 `review-prompt --plain` 一键生成独立第三方盲审提示词（自动带上你的 `manual` 人工核对清单）。
 
 > **能力与边界说明**：本项目初衷是**把 `AGENTS.md` 里的软约定变成零依赖的硬门禁**（防忘规矩、防改评分标准、防删断言造假绿、防漏密钥），**不是操作系统级安全沙箱**，也不承诺在任意图灵完备 Shell 下绝对防住恶意对抗。高安全隔离场景请配合 OS 权限、容器或服务端 CI 门禁使用。内核零外部依赖且不 import `@deepseek-ai/*`，DSH 只是第一个接入宿主。
+
+> **审批会等人，也可能耗时（诚实使用提醒）**：本插件的规则自保护依赖宿主原生审批，而审批需要同步等待人工响应。如果会话处于会弹审批窗的权限档，而人暂时不在电脑前，或上班时无法点到审批按钮，对话会一直停在等待审批的状态——**我们实际使用时曾因此卡了十几个小时**；回到电脑前点一次「允许一次」或「拒绝」即可继续。子代理不能直接向人弹审批，遇到受保护的文件或规则时会被直接拒绝，或交回主对话向用户申请；任务被门禁拦住、等待复核或审批可能比预期更花时间，**我们也遇到过子代理因被门禁阻拦而跑了很久**。建议在有人能及时处理审批时操作受保护文件或规则。另外，若会话预设为「完全权限」，宿主不会弹审批窗，受保护写入会被直接拒绝，而不是静默放行。
 
 ## 快速开始
 
@@ -124,7 +127,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 
 ## 运行本仓库自测
 
-当前 `v0.2.2` 基线包含 **79 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`，以及 `v0.2.2` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试）：
+当前 `v0.2.3` 基线包含 **87 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试）：
 
 ```bash
 npm test
