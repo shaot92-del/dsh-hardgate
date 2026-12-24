@@ -257,6 +257,79 @@ describe('v0.3 M1 + M2：零手写配置向导（doctor / acceptance init）与�
     }
   });
 
+  it('check-pack 版本/tag 校验诚实区分：--tag 仅字符串核对，缺省核对 HEAD 实际 tag，缺失或不匹配为 WARN', () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-pack-tag-'));
+    const dir = path.join(parent, 'pkg');
+    const plainDir = path.join(parent, 'plain');
+    try {
+      fs.mkdirSync(dir);
+      fs.mkdirSync(plainDir);
+      for (const target of [dir, plainDir]) {
+        fs.writeFileSync(path.join(target, 'index.js'), 'export const ok = true;\n', 'utf8');
+        fs.writeFileSync(path.join(target, 'LICENSE'), 'MIT License\n', 'utf8');
+        fs.writeFileSync(
+          path.join(target, 'package.json'),
+          JSON.stringify({ name: 'tag-check-demo', version: '1.0.0', main: './index.js', files: ['index.js', 'LICENSE'] }),
+          'utf8',
+        );
+      }
+      initGitRepo(dir);
+
+      // 未传 --tag：HEAD 没有任何实际 tag → 诚实 WARN，但打包本身正常且退出 0
+      const noTag = checkPackIntegrity(dir);
+      assert.equal(noTag.status, 'WARN');
+      assert.equal(noTag.versionCheck.mode, 'head-tag');
+      assert.equal(noTag.versionCheck.gitTagChecked, true);
+      assert.deepEqual(noTag.versionCheck.headTags, []);
+      assert.equal(noTag.versionCheck.status, 'WARN');
+      assert.match(noTag.versionCheck.message, /没有 git tag/);
+      const noTagMd = formatPackGuardMarkdown(noTag);
+      assert.match(noTagMd, /⚠️ 打包基本正常，但有版本提醒/);
+      assert.match(noTagMd, /版本对齐/);
+
+      // 显式 --tag：保留兼容，只核对期望标签字符串，不谎称读取了实际 git tag
+      const stringOnly = checkPackIntegrity(dir, { expectedTag: 'v1.0.0' });
+      assert.equal(stringOnly.status, 'PASS');
+      assert.equal(stringOnly.versionCheck.mode, 'expected-tag');
+      assert.equal(stringOnly.versionCheck.gitTagChecked, false);
+      assert.match(stringOnly.versionCheck.message, /仅字符串核对，不检查实际 git tag/);
+
+      // 把 HEAD 真实打上匹配 tag：CLI 缺省 --tag 走实际 tag 核对 → PASS
+      const addTag = spawnSync('git', ['tag', 'v1.0.0'], { cwd: dir, encoding: 'utf8' });
+      assert.equal(addTag.status, 0, addTag.stderr || addTag.stdout);
+      const cli = spawnSync(process.execPath, [CLI_PATH, 'check-pack', '--root', dir], { encoding: 'utf8' });
+      assert.equal(cli.status, 0, cli.stderr || cli.stdout);
+      const parsed = JSON.parse(cli.stdout);
+      assert.equal(parsed.status, 'PASS', parsed.reason || '');
+      assert.equal(parsed.versionCheck.status, 'PASS');
+      assert.equal(parsed.versionCheck.mode, 'head-tag');
+      assert.equal(parsed.versionCheck.gitTagChecked, true);
+      assert.ok(parsed.versionCheck.headTags.includes('v1.0.0'));
+      assert.match(parsed.versionCheck.message, /实际 git tag 核对/);
+
+      // HEAD 只有不匹配 tag：未传 --tag 时不能 PASS，应 WARN 并说明不一致
+      spawnSync('git', ['tag', '-d', 'v1.0.0'], { cwd: dir, encoding: 'utf8' });
+      spawnSync('git', ['tag', 'v2.0.0'], { cwd: dir, encoding: 'utf8' });
+      const mismatch = checkPackIntegrity(dir);
+      assert.equal(mismatch.versionCheck.mode, 'head-tag');
+      assert.equal(mismatch.versionCheck.status, 'WARN');
+      assert.deepEqual(mismatch.versionCheck.headTags, ['v2.0.0']);
+      assert.match(mismatch.versionCheck.message, /不一致/);
+      assert.equal(mismatch.status, 'WARN');
+
+      // 非 git 目录：不能伪装成已核对实际 tag → WARN，gitTagChecked=true 但 headTags 为空
+      const notGit = checkPackIntegrity(plainDir);
+      assert.equal(notGit.versionCheck.mode, 'head-tag');
+      assert.equal(notGit.versionCheck.gitTagChecked, true);
+      assert.deepEqual(notGit.versionCheck.headTags, []);
+      assert.equal(notGit.versionCheck.status, 'WARN');
+      assert.match(notGit.versionCheck.message, /无法读取当前 HEAD 的 git tag/);
+      assert.equal(notGit.status, 'WARN');
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
   it('CLI 端到端验证 acceptance init、init --ci、防覆盖与 doctor/check-pack --plain', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-v03-cli-'));
     try {
@@ -301,7 +374,9 @@ describe('v0.3 M1 + M2：零手写配置向导（doctor / acceptance init）与�
         encoding: 'utf8',
       });
       assert.equal(pack.status, 0, pack.stderr || pack.stdout);
-      assert.match(pack.stdout, /打包检查通过/);
+      assert.match(pack.stdout, /真实 tarball 解包校验/);
+      assert.match(pack.stdout, /版本对齐/);
+      assert.doesNotMatch(pack.stdout, /打包检查已拦下/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

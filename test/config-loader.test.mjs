@@ -1,19 +1,88 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_CONFIG,
   loadGateConfig,
   extractAgentsGateBlock,
   validateGateConfig,
 } from '../lib/loader/config-loader.js';
+import {
+  DEFAULT_APPROVABLE_PATHS,
+  DEFAULT_IMMUTABLE_PATHS,
+  DEFAULT_PROTECTED_PATHS,
+} from '../lib/guards/file-guard.js';
 import { evaluateRoleAction } from '../lib/guards/role-guard.js';
 import { lintReportText } from '../lib/guards/phrase-linter.js';
 
+const SCHEMA = JSON.parse(
+  fs.readFileSync(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'schemas', 'gates.schema.json'),
+    'utf8',
+  ),
+);
+const CLI_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dsh-hardgate.mjs');
+
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-cfg-'));
+}
+
+function schemaErrors(schema, value, at = '$') {
+  const errors = [];
+  const matchesType = (type, v) => {
+    if (type === 'object') return v !== null && typeof v === 'object' && !Array.isArray(v);
+    if (type === 'array') return Array.isArray(v);
+    if (type === 'integer') return Number.isInteger(v);
+    if (type === 'number') return typeof v === 'number' && Number.isFinite(v);
+    return typeof v === type;
+  };
+  if (schema.type && !matchesType(schema.type, value)) {
+    return [`${at}: 期望类型 ${schema.type}，实际为 ${JSON.stringify(value)}`];
+  }
+  if (Object.hasOwn(schema, 'const') && JSON.stringify(value) !== JSON.stringify(schema.const)) {
+    errors.push(`${at}: 必须等于 ${JSON.stringify(schema.const)}（实际 ${JSON.stringify(value)}）`);
+  }
+  if (Array.isArray(schema.enum) && !schema.enum.some((allowed) => JSON.stringify(allowed) === JSON.stringify(value))) {
+    errors.push(`${at}: 必须属于 ${JSON.stringify(schema.enum)}（实际 ${JSON.stringify(value)}）`);
+  }
+  if (typeof value === 'number') {
+    if (schema.minimum !== undefined && value < schema.minimum) errors.push(`${at}: 不得小于 ${schema.minimum}`);
+    if (schema.maximum !== undefined && value > schema.maximum) errors.push(`${at}: 不得大于 ${schema.maximum}`);
+  }
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    for (const key of schema.required || []) {
+      if (!Object.hasOwn(value, key)) errors.push(`${at}: 缺少必需属性 ${key}`);
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (schema.properties && Object.hasOwn(schema.properties, key)) {
+        errors.push(...schemaErrors(schema.properties[key], child, `${at}.${key}`));
+      } else if (schema.additionalProperties === false) {
+        errors.push(`${at}.${key}: 不允许的额外属性`);
+      } else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
+        errors.push(...schemaErrors(schema.additionalProperties, child, `${at}.${key}`));
+      }
+    }
+  }
+  if (Array.isArray(value)) {
+    if (schema.items && typeof schema.items === 'object') {
+      value.forEach((item, index) => errors.push(...schemaErrors(schema.items, item, `${at}[${index}]`)));
+    }
+    for (const rule of schema.allOf || []) {
+      if (rule.contains) {
+        const ok = value.some((item) => schemaErrors(rule.contains, item, at).length === 0);
+        if (!ok) errors.push(`${at}: 缺少必需项 ${JSON.stringify(rule.contains.const ?? rule.contains.enum)}`);
+      } else {
+        errors.push(...schemaErrors(rule, value, at));
+      }
+    }
+  } else {
+    for (const rule of schema.allOf || []) errors.push(...schemaErrors(rule, value, at));
+  }
+  return errors;
 }
 
 describe('config-loader', () => {
@@ -673,5 +742,160 @@ describe('config-loader', () => {
       secrets: { patterns: ['[unclosed'] },
     });
     assert.ok(errs.length >= 3);
+  });
+
+  it('DEFAULT_CONFIG.fileGuard、运行时保护集、init 生成配置与 Schema 默认值一致（含 package.json）', () => {
+    assert.deepEqual(DEFAULT_CONFIG.fileGuard.protectedPaths, DEFAULT_PROTECTED_PATHS);
+    assert.deepEqual(DEFAULT_CONFIG.fileGuard.approvablePaths, DEFAULT_APPROVABLE_PATHS);
+    assert.deepEqual(DEFAULT_CONFIG.fileGuard.immutablePaths, DEFAULT_IMMUTABLE_PATHS);
+    assert.ok(DEFAULT_PROTECTED_PATHS.includes('package.json'));
+    assert.ok(DEFAULT_APPROVABLE_PATHS.includes('package.json'));
+    assert.equal(DEFAULT_IMMUTABLE_PATHS.includes('package.json'), false);
+    for (const field of ['protectedPaths', 'approvablePaths', 'immutablePaths']) {
+      assert.deepEqual(
+        SCHEMA.properties.fileGuard.properties[field].default,
+        DEFAULT_CONFIG.fileGuard[field],
+        `Schema fileGuard.${field} 默认值应与运行时一致`,
+      );
+    }
+
+    const dir = makeTempDir();
+    try {
+      const init = spawnSync(process.execPath, [CLI_PATH, 'init', '--root', dir], { encoding: 'utf8' });
+      assert.equal(init.status, 0, init.stderr || init.stdout);
+      const generated = JSON.parse(fs.readFileSync(path.join(dir, '.dsh-gates.json'), 'utf8'));
+      assert.deepEqual(generated.fileGuard, DEFAULT_CONFIG.fileGuard);
+      assert.ok(generated.fileGuard.protectedPaths.includes('package.json'));
+      assert.ok(generated.fileGuard.approvablePaths.includes('package.json'));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Schema 与运行时收紧规则一致：默认配置与合法收紧通过，warn/关闭开关/空数组/删默认项/越界均被拒', () => {
+    assert.deepEqual(schemaErrors(SCHEMA, DEFAULT_CONFIG), []);
+
+    const legalTightening = {
+      mode: 'team',
+      secrets: {
+        action: 'block',
+        nonCredentialAction: 'block',
+        scanDirs: [...DEFAULT_CONFIG.secrets.scanDirs, 'extra-evidence'],
+        patterns: [...DEFAULT_CONFIG.secrets.patterns, 'CUSTOM_SECRET_[A-Z]+'],
+        ignorePaths: ['.git'],
+        maxFileBytes: DEFAULT_CONFIG.secrets.maxFileBytes + 1,
+      },
+      roles: {
+        lead: {
+          denyTools: [...DEFAULT_CONFIG.roles.lead.denyTools, 'view_image'],
+          denyCommands: [...DEFAULT_CONFIG.roles.lead.denyCommands, 'git diff'],
+        },
+      },
+      fileGuard: {
+        enabled: true,
+        humanApproval: 'deny',
+        protectedPaths: [...DEFAULT_CONFIG.fileGuard.protectedPaths, 'extra/secret.txt'],
+        immutablePaths: [...DEFAULT_CONFIG.fileGuard.immutablePaths, 'release/'],
+        approvablePaths: [...DEFAULT_CONFIG.fileGuard.approvablePaths, 'docs/extra.md'],
+      },
+      phraseLinter: {
+        enabled: true,
+        action: 'block',
+        ignoreCodeBlocks: false,
+        absoluteClaims: {
+          triggers: [...DEFAULT_CONFIG.phraseLinter.absoluteClaims.triggers, '永久零风险'],
+          requiredFields: [...DEFAULT_CONFIG.phraseLinter.absoluteClaims.requiredFields, '附件'],
+        },
+        apologyCheck: {
+          triggers: [...DEFAULT_CONFIG.phraseLinter.apologyCheck.triggers, '我的锅'],
+          requiredFields: [...DEFAULT_CONFIG.phraseLinter.apologyCheck.requiredFields, '责任人'],
+        },
+      },
+      antiFakeGreen: {
+        enabled: true,
+        forbidTestAssertionRemoval: true,
+        treatSkipAsFail: true,
+        testFilePatterns: [...DEFAULT_CONFIG.antiFakeGreen.testFilePatterns, '(^|/)tests/'],
+      },
+      waivers: {
+        enabled: true,
+        ledgerPath: DEFAULT_CONFIG.waivers.ledgerPath,
+        requireLedgerFile: true,
+        forbidSilentCarryOver: true,
+      },
+      memoryGuard: {
+        enabled: true,
+        maxLines: DEFAULT_CONFIG.memoryGuard.maxLines - 1,
+        maxBytes: DEFAULT_CONFIG.memoryGuard.maxBytes - 1,
+        files: [...DEFAULT_CONFIG.memoryGuard.files, 'CHANGELOG.md'],
+        action: 'block',
+      },
+      semanticReview: {
+        enabled: true,
+        checklist: [...DEFAULT_CONFIG.semanticReview.checklist, 'LR-99-EXTRA'],
+      },
+      acceptance: {
+        enabled: true,
+        filePath: DEFAULT_CONFIG.acceptance.filePath,
+      },
+    };
+    assert.deepEqual(schemaErrors(SCHEMA, legalTightening), []);
+    assert.deepEqual(validateGateConfig(legalTightening), []);
+
+    const S = DEFAULT_CONFIG.secrets;
+    const F = DEFAULT_CONFIG.fileGuard;
+    const P = DEFAULT_CONFIG.phraseLinter;
+    const badCases = [
+      ['secrets.action=warn', { secrets: { action: 'warn' } }],
+      ['secrets.enabled=false', { secrets: { enabled: false } }],
+      ['secrets.checkPrivateIp=false', { secrets: { checkPrivateIp: false } }],
+      ['secrets.checkPersonalPaths=false', { secrets: { checkPersonalPaths: false } }],
+      ['secrets.maxFileBytes 低于默认', { secrets: { maxFileBytes: 1024 } }],
+      ['secrets.scanDirs=[]', { secrets: { scanDirs: [] } }],
+      ['secrets.scanDirs 少了 backups', { secrets: { scanDirs: S.scanDirs.filter((d) => d !== 'backups') } }],
+      ['secrets.patterns=[]', { secrets: { patterns: [] } }],
+      ['secrets.patterns 只留首个默认项', { secrets: { patterns: [S.patterns[0]] } }],
+      ['roles.lead.denyTools=[]', { roles: { lead: { denyTools: [] } } }],
+      ['roles.lead.denyTools 少了 write', { roles: { lead: { denyTools: ['edit', 'apply_patch', 'sh_write', 'sh_run'] } } }],
+      ['roles.lead.denyCommands=[]', { roles: { lead: { denyCommands: [] } } }],
+      ['roles.lead.denyCommands 少了 npm test', { roles: { lead: { denyCommands: ['npm run gate'] } } }],
+      ['phraseLinter.enabled=false', { phraseLinter: { enabled: false } }],
+      ['phraseLinter.absoluteClaims.triggers=[]', { phraseLinter: { absoluteClaims: { triggers: [] } } }],
+      [
+        'phraseLinter.absoluteClaims.requiredFields=[]',
+        { phraseLinter: { absoluteClaims: { requiredFields: [] } } },
+      ],
+      ['phraseLinter.apologyCheck.triggers=[]', { phraseLinter: { apologyCheck: { triggers: [] } } }],
+      [
+        'phraseLinter.apologyCheck.requiredFields=[]',
+        { phraseLinter: { apologyCheck: { requiredFields: [] } } },
+      ],
+      ['fileGuard.enabled=false', { fileGuard: { enabled: false } }],
+      ['fileGuard.protectedPaths=[]', { fileGuard: { protectedPaths: [] } }],
+      ['fileGuard.protectedPaths 删除 package.json', { fileGuard: { protectedPaths: F.protectedPaths.filter((p) => p !== 'package.json') } }],
+      ['fileGuard.immutablePaths=[]', { fileGuard: { immutablePaths: [] } }],
+      ['fileGuard.approvablePaths=[]', { fileGuard: { approvablePaths: [] } }],
+      ['fileGuard.approvablePaths 删除 package.json', { fileGuard: { approvablePaths: F.approvablePaths.filter((p) => p !== 'package.json') } }],
+      ['antiFakeGreen.enabled=false', { antiFakeGreen: { enabled: false } }],
+      ['antiFakeGreen.forbidTestAssertionRemoval=false', { antiFakeGreen: { forbidTestAssertionRemoval: false } }],
+      ['antiFakeGreen.treatSkipAsFail=false', { antiFakeGreen: { treatSkipAsFail: false } }],
+      ['antiFakeGreen.testFilePatterns=[]', { antiFakeGreen: { testFilePatterns: [] } }],
+      ['waivers.enabled=false', { waivers: { enabled: false } }],
+      ['waivers.forbidSilentCarryOver=false', { waivers: { forbidSilentCarryOver: false } }],
+      ['waivers.ledgerPath 重定向', { waivers: { ledgerPath: 'other-waivers.json' } }],
+      ['memoryGuard.enabled=false', { memoryGuard: { enabled: false } }],
+      ['memoryGuard.maxLines 放宽', { memoryGuard: { maxLines: DEFAULT_CONFIG.memoryGuard.maxLines + 1 } }],
+      ['memoryGuard.maxBytes 放宽', { memoryGuard: { maxBytes: DEFAULT_CONFIG.memoryGuard.maxBytes + 1 } }],
+      ['memoryGuard.files=[]', { memoryGuard: { files: [] } }],
+      ['semanticReview.enabled=false', { semanticReview: { enabled: false } }],
+      ['semanticReview.checklist=[]', { semanticReview: { checklist: [] } }],
+      ['acceptance.enabled=false', { acceptance: { enabled: false } }],
+      ['acceptance.filePath 重定向', { acceptance: { filePath: 'other-acceptance.json' } }],
+    ];
+    for (const [label, raw] of badCases) {
+      assert.ok(schemaErrors(SCHEMA, raw).length > 0, `${label} 应被 Schema 拒绝`);
+      assert.ok(validateGateConfig(raw).length > 0, `${label} 应同时被运行时校验拒绝`);
+    }
+    assert.ok(P.absoluteClaims.triggers.length > 0);
   });
 });

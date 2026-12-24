@@ -12,7 +12,7 @@
 
 1. **不让 AI 改评分标准（规则自保护 + 人类一次性确认）**
    - 硬底线文件（`.git`、`cordis.patch.yml`、`.dsh/audit.jsonl`）：始终拦截，不弹窗。
-   - 规则与验收文件（`.dsh-gates.json`、`.dsh-acceptance.json`、`AGENTS.md`、`docs/waivers.json`）：子代理改直接硬拒；主对话想改时会触发宿主原生一次性审批弹窗（仅“允许一次 / 拒绝”，无“始终允许”）。点允许后自动记入 `.dsh/audit.jsonl`，体检报告会标出 `HUMAN_OVERRIDE ×N`。
+   - 规则、验收与包清单文件（`.dsh-gates.json`、`.dsh-acceptance.json`、`AGENTS.md`、`docs/waivers.json`、`package.json`）：子代理改直接硬拒；主对话通过结构化写入工具修改时会触发宿主原生一次性审批弹窗（仅“允许一次 / 拒绝”，无“始终允许”）。点允许后自动记入 `.dsh/audit.jsonl`，体检报告会标出 `HUMAN_OVERRIDE ×N`。通过 `npm` / `yarn` / `pnpm` 的 `pkg` / `version` / `init` 等子命令直接改写 `package.json` 始终硬拒，不进入审批。
    - 外部绕过篡改：插件启动时记录受保护文件 SHA-256 基线，运行中若被偷偷改动直接报 `TAMPER_DETECTED`。
 2. **不让 AI 删测试“造假绿”（反假绿）**
    - 启动时锁定 `sessionBaseSha` 作为比对基准，防止 AI “先 `git commit` 洗白”。
@@ -52,7 +52,9 @@ npx dsh-hardgate doctor --root /path/to/your-repo --plain
 npx dsh-hardgate acceptance init --root /path/to/your-repo --template plugin
 
 # 发版前真实打包检查：实际 npm pack 生成 tarball 到临时目录并安全解包，
-# 校验 package/LICENSE 与入口、清单一致性、敏感残留、版本与 tag（失败非零退出）
+# 校验 package/LICENSE 与入口、清单一致性、敏感残留（打包/隐私类校验失败非零退出）
+# 未传 --tag 时只读核对 HEAD 上的真实 git tag；缺失、不匹配或 git 不可用仅 WARN 提醒（退出 0）
+# --tag <tag> 仅核对期望标签字符串与 package.json 版本一致（不检查实际 git tag），不一致时 BLOCK（退出 2）
 npx dsh-hardgate check-pack --root /path/to/your-repo --plain
 
 # 一键生成默认规则与防假绿 GitHub Actions CI 模板
@@ -123,11 +125,11 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 2. 若不存在，回退解析仓库根目录 `AGENTS.md` 中的 `<!-- dsh-hardgate:start --> ... <!-- dsh-hardgate:end -->`（或 ```` ```json dsh-hardgate ```` 代码块）。
 3. 若两者都不存在，自动启用内置安全默认规则。
 
-仓库级配置（`.dsh-gates.json` 或 `AGENTS.md` 内嵌块）**只能收紧、不能削弱**内置安全基线：`secrets.action` 必须为 `block`、`secrets.enabled` / 各项检测与 `maxFileBytes` 不得放宽、`ignorePaths` 不得新增；默认基线数组只能追加、不能清空或用子集替换，且不得含空白项——包括 `secrets.scanDirs` / `patterns`、`roles.lead.denyTools` / `denyCommands`、`phraseLinter.absoluteClaims` 与 `apologyCheck` 的 `triggers` / `requiredFields`、`fileGuard.protectedPaths` / `immutablePaths` / `approvablePaths`、`antiFakeGreen.testFilePatterns`、`memoryGuard.files`、`semanticReview.checklist`。`fileGuard` / `antiFakeGreen` / `waivers` / `phraseLinter` / `memoryGuard` / `semanticReview` / `acceptance` 的安全开关不得关闭，且 `approvablePaths` 不得把 `immutablePaths` 变为可审批，`memoryGuard` 上限不得比默认宽松；`waivers.ledgerPath` 与 `acceptance.filePath` 不得偏离默认路径，防止重定向绕过默认台账或外部验收契约。`nonCredentialAction: "block"`、`humanApproval: "deny"`、`phraseLinter.action` / `memoryGuard.action: "block"`、`waivers.requireLedgerFile: true`、追加扫描目录/pattern/角色限制或更严格上限等合法收紧允许。削弱配置会产生明确的校验错误，且整份配置不被采用、回落安全内置默认。
+仓库级配置（`.dsh-gates.json` 或 `AGENTS.md` 内嵌块）**只能收紧、不能削弱**内置安全基线：`secrets.action` 必须为 `block`、`secrets.enabled` / 各项检测与 `maxFileBytes` 不得放宽、`ignorePaths` 不得新增；默认基线数组只能追加、不能清空或用子集替换，且不得含空白项——包括 `secrets.scanDirs` / `patterns`、`roles.lead.denyTools` / `denyCommands`、`phraseLinter.absoluteClaims` 与 `apologyCheck` 的 `triggers` / `requiredFields`、`fileGuard.protectedPaths`（默认含 `package.json`） / `immutablePaths` / `approvablePaths`、`antiFakeGreen.testFilePatterns`、`memoryGuard.files`、`semanticReview.checklist`。`fileGuard` / `antiFakeGreen` / `waivers` / `phraseLinter` / `memoryGuard` / `semanticReview` / `acceptance` 的安全开关不得关闭，且 `approvablePaths` 不得把 `immutablePaths` 变为可审批，`memoryGuard` 上限不得比默认宽松；`waivers.ledgerPath` 与 `acceptance.filePath` 不得偏离默认路径，防止重定向绕过默认台账或外部验收契约。`nonCredentialAction: "block"`、`humanApproval: "deny"`、`phraseLinter.action` / `memoryGuard.action: "block"`、`waivers.requireLedgerFile: true`、追加扫描目录/pattern/角色限制或更严格上限等合法收紧允许。削弱配置会产生明确的校验错误，且整份配置不被采用、回落安全内置默认。
 
 ## 运行本仓库自测
 
-当前 `v0.2.3` 基线包含 **87 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试）：
+当前 `v0.2.3` 基线包含 **90 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试、Schema 与运行时/默认配置一致性及 check-pack 实际 tag 核对行为）：
 
 ```bash
 npm test
