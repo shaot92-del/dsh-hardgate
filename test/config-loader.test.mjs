@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_CONFIG,
   loadGateConfig,
+  migrateLegacyGateConfig,
   extractAgentsGateBlock,
   validateGateConfig,
 } from '../lib/loader/config-loader.js';
@@ -29,6 +30,96 @@ const CLI_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-cfg-'));
+}
+
+// 已发布 v0.2.0 的 init 原始默认配置文本（fileGuard 两个数组当时尚不含 package.json）。
+function makeLegacyV020Config() {
+  return {
+    version: '1.0',
+    mode: 'solo',
+    projectVersion: '',
+    roles: {
+      lead: {
+        denyTools: ['write', 'edit', 'apply_patch', 'sh_write', 'sh_run'],
+        allowTools: [],
+        denyCommands: ['npm test', 'npm run gate', 'npm run smoke', 'node --test', 'vitest', 'jest', 'pytest'],
+        allowCommands: [],
+      },
+    },
+    secrets: {
+      enabled: true,
+      scanDirs: ['release-evidence-*', 'logs', 'backups'],
+      ignorePaths: ['.git', 'node_modules', 'test', 'schemas'],
+      patterns: [
+        'sk-[A-Za-z0-9_\\-]{20,}',
+        'nt_[A-Za-z0-9_\\-]{10,}',
+        'channelSecrets\\s*[:=]\\s*["\'{\\[]',
+        'Authorization\\s*:\\s*Bearer\\s+[A-Za-z0-9._\\-]{12,}',
+      ],
+      checkPrivateIp: true,
+      checkPersonalPaths: true,
+      maxFileBytes: 1024 * 1024,
+      action: 'block',
+      nonCredentialAction: 'warn',
+    },
+    phraseLinter: {
+      enabled: true,
+      action: 'warn',
+      scanFiles: [],
+      ignoreCodeBlocks: true,
+      absoluteClaims: {
+        triggers: ['全仓清零', '零明文', '全部通过', '已彻底', '无残留'],
+        requiredFields: ['对象范围', '文件数', '规则版本', '排除项', '检查时间', '证据路径'],
+      },
+      apologyCheck: {
+        triggers: ['我的问题', '管理失职', '抱歉'],
+        requiredFields: ['错误动作与时间', '影响范围', '补上的硬门禁', '验证结果'],
+      },
+    },
+    waivers: {
+      enabled: true,
+      ledgerPath: 'docs/waivers.json',
+      requireLedgerFile: false,
+      forbidSilentCarryOver: true,
+    },
+    antiFakeGreen: {
+      enabled: true,
+      forbidTestAssertionRemoval: true,
+      treatSkipAsFail: true,
+      testFilePatterns: ['\\.test\\.[cm]?[jt]sx?$', '\\.spec\\.[cm]?[jt]sx?$', '(^|/)test/'],
+    },
+    fileGuard: {
+      enabled: true,
+      humanApproval: 'ask',
+      protectedPaths: [
+        '.dsh-gates.json',
+        '.dsh-acceptance.json',
+        'AGENTS.md',
+        'docs/waivers.json',
+        'cordis.patch.yml',
+        '.git',
+        '.dsh/audit.jsonl',
+      ],
+      approvablePaths: ['.dsh-gates.json', '.dsh-acceptance.json', 'AGENTS.md', 'docs/waivers.json'],
+      immutablePaths: ['.git', 'cordis.patch.yml', '.dsh/audit.jsonl'],
+    },
+    acceptance: {
+      enabled: true,
+      filePath: '.dsh-acceptance.json',
+      items: [],
+    },
+    memoryGuard: {
+      enabled: true,
+      files: ['AGENTS.md', '.dsh-gates.json', 'docs/waivers.json'],
+      maxLines: 300,
+      maxBytes: 32768,
+      action: 'warn',
+    },
+    semanticReview: {
+      enabled: true,
+      checklist: ['LR-02-UI-UX', 'LR-02-README-USER-LANG', 'LR-03-EXTERNAL-AUDIT'],
+    },
+  };
 }
 
 function schemaErrors(schema, value, at = '$') {
@@ -772,7 +863,7 @@ describe('config-loader', () => {
     }
   });
 
-  it('Schema 与运行时收紧规则一致：默认配置与合法收紧通过，warn/关闭开关/空数组/删默认项/越界均被拒', () => {
+  it('Schema 与运行时在代表性收紧规则上均拒绝削弱：默认配置与合法收紧通过，warn/关闭开关/空数组/删默认项/越界均被拒', () => {
     assert.deepEqual(schemaErrors(SCHEMA, DEFAULT_CONFIG), []);
 
     const legalTightening = {
@@ -846,6 +937,7 @@ describe('config-loader', () => {
     const F = DEFAULT_CONFIG.fileGuard;
     const P = DEFAULT_CONFIG.phraseLinter;
     const badCases = [
+      ['configVersion 非新版标记', { configVersion: 1 }],
       ['secrets.action=warn', { secrets: { action: 'warn' } }],
       ['secrets.enabled=false', { secrets: { enabled: false } }],
       ['secrets.checkPrivateIp=false', { secrets: { checkPrivateIp: false } }],
@@ -897,5 +989,123 @@ describe('config-loader', () => {
       assert.ok(validateGateConfig(raw).length > 0, `${label} 应同时被运行时校验拒绝`);
     }
     assert.ok(P.absoluteClaims.triggers.length > 0);
+  });
+
+  it('旧版 v0.2.0 init 默认配置自动迁移：补齐 package.json 且 errors 为空', () => {
+    const dir = makeTempDir();
+    try {
+      const legacy = makeLegacyV020Config();
+      fs.writeFileSync(path.join(dir, '.dsh-gates.json'), JSON.stringify(legacy, null, 2), 'utf8');
+      const res = loadGateConfig(dir);
+      assert.deepEqual(res.errors, []);
+      assert.equal(res.config.configVersion, 2);
+      assert.deepEqual(res.config.fileGuard.protectedPaths, DEFAULT_CONFIG.fileGuard.protectedPaths);
+      assert.deepEqual(res.config.fileGuard.approvablePaths, DEFAULT_CONFIG.fileGuard.approvablePaths);
+      assert.deepEqual(res.config.fileGuard.immutablePaths, DEFAULT_CONFIG.fileGuard.immutablePaths);
+      assert.ok(res.config.fileGuard.protectedPaths.includes('package.json'));
+      assert.ok(res.config.fileGuard.approvablePaths.includes('package.json'));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('旧版配置中的合法用户收紧字段在迁移后完整保留', () => {
+    const dir = makeTempDir();
+    try {
+      const legacy = makeLegacyV020Config();
+      legacy.mode = 'team';
+      legacy.projectVersion = '9.9.9';
+      legacy.secrets.nonCredentialAction = 'block';
+      legacy.secrets.scanDirs.push('extra-evidence');
+      legacy.secrets.patterns.push('CUSTOM_SECRET_[A-Z]+');
+      legacy.roles.lead.denyTools.push('view_image');
+      legacy.phraseLinter.action = 'block';
+      legacy.waivers.requireLedgerFile = true;
+      legacy.antiFakeGreen.testFilePatterns.push('(^|/)tests/');
+      legacy.fileGuard.humanApproval = 'deny';
+      legacy.fileGuard.protectedPaths.push('extra/private.txt');
+      legacy.fileGuard.approvablePaths.push('docs/extra.md');
+      legacy.fileGuard.immutablePaths.push('release/');
+      legacy.memoryGuard.maxLines = 200;
+      legacy.memoryGuard.maxBytes = 16384;
+      legacy.semanticReview.checklist.push('LR-99-EXTRA');
+      fs.writeFileSync(path.join(dir, '.dsh-gates.json'), JSON.stringify(legacy, null, 2), 'utf8');
+
+      const res = loadGateConfig(dir);
+      assert.deepEqual(res.errors, []);
+      assert.equal(res.config.mode, 'team');
+      assert.equal(res.config.projectVersion, '9.9.9');
+      assert.equal(res.config.configVersion, 2);
+      assert.equal(res.config.secrets.nonCredentialAction, 'block');
+      assert.deepEqual(res.config.secrets.scanDirs, [...DEFAULT_CONFIG.secrets.scanDirs, 'extra-evidence']);
+      assert.deepEqual(res.config.secrets.patterns, [...DEFAULT_CONFIG.secrets.patterns, 'CUSTOM_SECRET_[A-Z]+']);
+      assert.deepEqual(res.config.roles.lead.denyTools, [...DEFAULT_CONFIG.roles.lead.denyTools, 'view_image']);
+      assert.equal(res.config.phraseLinter.action, 'block');
+      assert.equal(res.config.waivers.requireLedgerFile, true);
+      assert.deepEqual(res.config.antiFakeGreen.testFilePatterns, [
+        ...DEFAULT_CONFIG.antiFakeGreen.testFilePatterns,
+        '(^|/)tests/',
+      ]);
+      assert.equal(res.config.fileGuard.humanApproval, 'deny');
+      assert.deepEqual(res.config.fileGuard.protectedPaths, [...DEFAULT_CONFIG.fileGuard.protectedPaths, 'extra/private.txt']);
+      assert.deepEqual(res.config.fileGuard.approvablePaths, [...DEFAULT_CONFIG.fileGuard.approvablePaths, 'docs/extra.md']);
+      assert.deepEqual(res.config.fileGuard.immutablePaths, [...DEFAULT_CONFIG.fileGuard.immutablePaths, 'release/']);
+      assert.equal(res.config.memoryGuard.maxLines, 200);
+      assert.equal(res.config.memoryGuard.maxBytes, 16384);
+      assert.deepEqual(res.config.semanticReview.checklist, [...DEFAULT_CONFIG.semanticReview.checklist, 'LR-99-EXTRA']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('新版配置显式删除 package.json 仍被拒绝并回落安全默认', () => {
+    const dir = makeTempDir();
+    try {
+      const modern = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+      modern.fileGuard.protectedPaths = modern.fileGuard.protectedPaths.filter((p) => p !== 'package.json');
+      modern.fileGuard.approvablePaths = modern.fileGuard.approvablePaths.filter((p) => p !== 'package.json');
+      assert.equal(migrateLegacyGateConfig(modern).migrated, false);
+      assert.ok(validateGateConfig(modern).some((e) => e.includes('fileGuard.protectedPaths') && e.includes('package.json')));
+      assert.ok(validateGateConfig(modern).some((e) => e.includes('fileGuard.approvablePaths') && e.includes('package.json')));
+
+      fs.writeFileSync(path.join(dir, '.dsh-gates.json'), JSON.stringify(modern, null, 2), 'utf8');
+      const res = loadGateConfig(dir);
+      assert.ok(res.errors.some((e) => e.includes('fileGuard.protectedPaths') && e.includes('package.json')));
+      assert.ok(res.errors.some((e) => e.includes('fileGuard.approvablePaths') && e.includes('package.json')));
+      assert.deepEqual(res.config.fileGuard.protectedPaths, DEFAULT_PROTECTED_PATHS);
+      assert.deepEqual(res.config.fileGuard.approvablePaths, DEFAULT_APPROVABLE_PATHS);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('非旧版 init 形状的缺项不会自动迁移，仍 fail-closed 回落安全默认', () => {
+    const dir = makeTempDir();
+    try {
+      const broken = makeLegacyV020Config();
+      broken.fileGuard.protectedPaths = broken.fileGuard.protectedPaths.filter((p) => p !== '.git');
+      assert.equal(migrateLegacyGateConfig(broken).migrated, false);
+      assert.deepEqual(migrateLegacyGateConfig(broken).config, broken);
+      const brokenErrors = validateGateConfig(broken);
+      assert.ok(brokenErrors.some((e) => e.includes('fileGuard.protectedPaths') && e.includes('package.json')));
+      assert.ok(brokenErrors.some((e) => e.includes('fileGuard.protectedPaths') && e.includes('.git')));
+      fs.writeFileSync(path.join(dir, '.dsh-gates.json'), JSON.stringify(broken, null, 2), 'utf8');
+      const res = loadGateConfig(dir);
+      assert.ok(res.errors.length >= 2);
+      assert.deepEqual(res.config.fileGuard.protectedPaths, DEFAULT_PROTECTED_PATHS);
+      assert.deepEqual(res.config.fileGuard.approvablePaths, DEFAULT_APPROVABLE_PATHS);
+
+      // 仅一侧含 package.json 的不对称形状也不是旧 init 产物，不得自动补另一侧。
+      const asymmetric = makeLegacyV020Config();
+      asymmetric.fileGuard.protectedPaths.push('package.json');
+      assert.equal(migrateLegacyGateConfig(asymmetric).migrated, false);
+      assert.ok(
+        validateGateConfig(asymmetric).some(
+          (e) => e.includes('fileGuard.approvablePaths') && e.includes('package.json'),
+        ),
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

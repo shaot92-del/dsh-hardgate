@@ -317,11 +317,11 @@ describe('v0.3 M1 + M2：零手写配置向导（doctor / acceptance init）与�
       assert.match(mismatch.versionCheck.message, /不一致/);
       assert.equal(mismatch.status, 'WARN');
 
-      // 非 git 目录：不能伪装成已核对实际 tag → WARN，gitTagChecked=true 但 headTags 为空
+      // 非 git 目录：git 读取失败不能伪装成已核对实际 tag → WARN 且 gitTagChecked=false
       const notGit = checkPackIntegrity(plainDir);
       assert.equal(notGit.versionCheck.mode, 'head-tag');
-      assert.equal(notGit.versionCheck.gitTagChecked, true);
-      assert.deepEqual(notGit.versionCheck.headTags, []);
+      assert.equal(notGit.versionCheck.gitTagChecked, false);
+      assert.equal(notGit.versionCheck.headTags, null);
       assert.equal(notGit.versionCheck.status, 'WARN');
       assert.match(notGit.versionCheck.message, /无法读取当前 HEAD 的 git tag/);
       assert.equal(notGit.status, 'WARN');

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runGateVerify } from '../lib/tools/gate-verify.js';
+import { DEFAULT_CONFIG, loadGateConfig } from '../lib/loader/config-loader.js';
 import { buildSemanticReviewPrompt } from '../lib/reviewer/semantic-prompt.js';
 
 function initTempGitRepo(dir) {
@@ -118,6 +119,29 @@ describe('gate-verify & semantic-prompt & CLI', () => {
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
+    }
+  });
+
+  it('旧版 v0.2.0 形状配置经 runGateVerify 自动迁移后不因配置校验 BLOCK，且运行时保护含 package.json', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-legacy-verify-'));
+    try {
+      initTempGitRepo(dir);
+      const legacy = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+      delete legacy.configVersion;
+      legacy.fileGuard.protectedPaths = legacy.fileGuard.protectedPaths.filter((p) => p !== 'package.json');
+      legacy.fileGuard.approvablePaths = legacy.fileGuard.approvablePaths.filter((p) => p !== 'package.json');
+      fs.writeFileSync(path.join(dir, '.dsh-gates.json'), JSON.stringify(legacy, null, 2), 'utf8');
+
+      const loaded = loadGateConfig(dir);
+      assert.deepEqual(loaded.errors, []);
+      assert.ok(loaded.config.fileGuard.protectedPaths.includes('package.json'));
+      assert.ok(loaded.config.fileGuard.approvablePaths.includes('package.json'));
+
+      const report = runGateVerify({ projectRoot: dir });
+      assert.equal(report.verdict, 'PASS');
+      assert.equal(report.blockingReasons.some((r) => r.includes('[CONFIG]')), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 

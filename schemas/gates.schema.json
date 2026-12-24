@@ -10,6 +10,12 @@
       "type": "string",
       "default": "1.0"
     },
+    "configVersion": {
+      "type": "integer",
+      "const": 2,
+      "default": 2,
+      "description": "内置安全基线版本标记；新版 init 写入 2。仅无该标记且形状符合 v0.2.0 旧默认时才由 loader 执行受限兼容迁移。"
+    },
     "mode": {
       "type": "string",
       "enum": [
