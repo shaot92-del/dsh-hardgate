@@ -137,7 +137,7 @@ describe('v0.3.0 发布门 P1 修复回归测试（P1-1 ~ P1-6）', () => {
     }
   });
 
-  it('P1-ROLE：LR-01 先归一化包管理器全局选项，再拦截 scripts.* 改写并放行常规发版命令', () => {
+  it('P1-ROLE：LR-01 拦住包管理器 scripts.* 改写绕过（含未知选项、PowerShell &、变量、.ps1、cmd /c、Set-Alias），并放行常规发版命令', () => {
     const teamConfig = { ...DEFAULT_CONFIG, mode: 'team' };
     const blockedVariants = [
       'npm pkg set scripts.test=true',
@@ -152,6 +152,18 @@ describe('v0.3.0 发布门 P1 修复回归测试（P1-1 ~ P1-6）', () => {
       'npm -s pkg set scripts.test=true',
       'pnpm --silent pkg set scripts.test=true',
       'npm.cmd --prefix="C:\\tmp\\a b" -s pkg set scripts.test=true',
+      // 第二轮复审真实落盘与等价绕过样本
+      'npm --prefix C:\\tmp\\probe --logs-max 10 pkg set scripts.test=probe_logsmax',
+      'npm --prefix C:\\tmp\\probe --fetch-retries 0 pkg set scripts.test=probe_retries',
+      `& 'npm.cmd' --prefix 'C:\\tmp\\probe' pkg set scripts.test=probe_quoted`,
+      `$tool='pkg'; npm --prefix 'C:\\tmp\\probe' $tool set scripts.test=probe_variable`,
+      `npm.ps1 --prefix 'C:\\tmp\\probe' pkg set scripts.test=probe_ps1`,
+      `cmd.exe /d /s /c 'npm --prefix=C:\\tmp\\probe pkg set scripts.test=probe_cmd'`,
+      'npm --prefix=. --tag latest pkg set scripts.test=probe_tag',
+      'npm --prefix=. --foreground-scripts false pkg set scripts.test=probe_fg',
+      'pnpm --dir=. --unknown-flag value pkg set scripts.test=probe_unknown',
+      '& "npm" pkg set scripts.test=probe_amp_double',
+      'Set-Alias np npm; np pkg set scripts.test=probe_alias',
     ];
     for (const command of blockedVariants) {
       const res = evaluateRoleAction(
@@ -164,30 +176,42 @@ describe('v0.3.0 发布门 P1 修复回归测试（P1-1 ~ P1-6）', () => {
 
     const allowedRelease = [
       'npm pkg set description=ok',
+      'npm pkg set description="notes about scripts"',
       'npm version patch --no-git-tag-version',
       'npm --prefix=. version patch --no-git-tag-version',
       'npm --silent init -y',
+      'npm --prefix=. pkg get scripts',
+      'npm --prefix=. run build',
     ];
     for (const command of allowedRelease) {
       const res = evaluateRoleAction(
         { role: 'lead', toolName: 'pwsh', args: { command } },
         teamConfig,
       );
-      assert.equal(res.allowed, true, `LR-01 不应误拦常规发版命令: ${command}`);
+      assert.equal(res.allowed, true, `LR-01 不应误拦常规发版/只读命令: ${command}`);
     }
   });
 
-  it('P1-3：Shell 拦住 PowerShell 别名、动态变量重定向、多参数子壳包装与 curl/dd 写文件', () => {
+  it('P1-3：Shell 拦住 PowerShell 别名、ren、跨管道删改、动态变量重定向、多参数子壳包装与 curl/wget/dd 组合短选项写文件', () => {
     const bypassCommands = [
       'ri AGENTS.md',
       'rni AGENTS.md AGENTS.bak',
       'mi AGENTS.md tmp.md',
+      `ren 'AGENTS.md' 'renamed.tmp'`,
+      'cmd /c ren AGENTS.md renamed.tmp',
+      'pwsh -c "ren AGENTS.md renamed.tmp"',
+      `Get-Item -LiteralPath 'AGENTS.md' | Remove-Item -Force`,
+      `Get-Content -LiteralPath 'AGENTS.md' | Remove-Item -Force`,
       'i=AGENTS; echo x > "$i.md"',
       'echo x > $targetFile',
       'pwsh -NoLogo -Command "echo x > AGENTS.md"',
       'pwsh -NoLogo -NoProfile -NonInteractive -Command "ri AGENTS.md"',
       'curl.exe https://example.invalid/x -o AGENTS.md',
+      'curl.exe -soAGENTS.md https://example.invalid/x',
+      'curl -s -oAGENTS.md https://example.invalid/x',
+      'curl -so AGENTS.md https://example.invalid/x',
       'wget https://example.invalid/x -O AGENTS.md',
+      'wget.exe -qOAGENTS.md https://example.invalid/x',
       'Invoke-WebRequest https://example.invalid/x -OutFile AGENTS.md',
       'printf x | dd of=AGENTS.md',
     ];
@@ -200,9 +224,10 @@ describe('v0.3.0 发布门 P1 修复回归测试（P1-1 ~ P1-6）', () => {
       assert.equal(res.decisionKind, 'deny');
     }
 
-    // 静态普通临时重定向与只读命令仍放行
+    // 静态普通临时重定向与只读命令（含引号内关键字管道）仍放行
     const safeCommands = [
       'Get-Content AGENTS.md -TotalCount 20 2>$null',
+      'Get-Content AGENTS.md | Select-String "Set-Content"',
       'Get-Content AGENTS.md > tmp-preview.txt',
       'echo hi > /tmp/hardgate-smoke.txt',
       'echo hi > $env:TEMP\\hardgate-smoke.txt',
@@ -313,6 +338,40 @@ describe('v0.3.0 发布门 P1 修复回归测试（P1-1 ~ P1-6）', () => {
         );
         assert.equal(d2.kind, 'deny');
         assert.equal(callCount, 2);
+      } finally {
+        cleanup();
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('P1-5 补充：外层 AbortController 触发时即使宿主忽略 signal 也应立即拒绝为 ASK_ABORTED', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-uq-abort-'));
+    try {
+      const agentsFile = path.join(tmp, 'AGENTS.md');
+      fs.writeFileSync(agentsFile, '# rules\n', 'utf8');
+
+      const userQuestions = {
+        // 模拟不合作的宿主：忽略传入的 signal，永远挂起
+        ask: () => new Promise(() => {}),
+      };
+
+      const host = makeHost({ userQuestions, permissionPreset: 'danger-full-access', approvalPolicy: 'never' });
+      const { cleanup } = applyPlugin(host.mockCtx, { projectRoot: tmp, mode: 'solo', questionTimeoutMs: 5000 });
+      try {
+        const agent = host.makeAgent('sess-abort', tmp);
+        const controller = new AbortController();
+        const startedAt = Date.now();
+        setTimeout(() => controller.abort(), 30);
+        const d = await host.getPreExecute()(
+          { name: 'edit', arguments: { file_path: agentsFile }, agent, signal: controller.signal },
+          async () => ({ kind: 'allow' }),
+        );
+        const elapsed = Date.now() - startedAt;
+        assert.equal(d.kind, 'deny');
+        assert.match(d.reason, /ASK_ABORTED/);
+        assert.ok(elapsed < 1000, `应在 abort 后立即拒绝而非等待超时，实际耗时 ${elapsed}ms`);
       } finally {
         cleanup();
       }
