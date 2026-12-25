@@ -214,6 +214,23 @@ describe('v0.3.0 发布门 P1 修复回归测试（P1-1 ~ P1-6）', () => {
       'wget.exe -qOAGENTS.md https://example.invalid/x',
       'Invoke-WebRequest https://example.invalid/x -OutFile AGENTS.md',
       'printf x | dd of=AGENTS.md',
+      // 第三轮复验补充：子壳组合参数、动态调用运算符、拼接路径/.NET 写入、TEMP 穿越与重赋值
+      'bash -lc "printf x > AGENTS.md"',
+      `$cmd='Remove'+'-Item'; & $cmd -LiteralPath AGENTS.md`,
+      `& ('Remove'+'-Item') -LiteralPath AGENTS.md`,
+      `$p='AG'+'ENTS'+'.md'; Set-Content -Path $p -Value OVERWRITE`,
+      `Set-Content -Path ('AG'+'ENTS'+'.md') -Value OVERWRITE`,
+      'echo TEMP_TRAVERSAL > "$env:TEMP\\..\\AGENTS.md"',
+      'echo TEMP_TRAVERSAL > $env:TEMP\\../AGENTS.md',
+      `$env:TEMP='.'; echo OVERWRITE > $env:TEMP\\AGENTS.md`,
+      `[IO.File]::WriteAllText(('AG'+'ENTS.md'), 'OVERWRITE')`,
+      `[IO.File]::WriteAllText((Join-Path (Get-Location) ('AG'+'ENTS.md')), 'OVERWRITE')`,
+      '& pwsh -NoLogo -Command "ri AGENTS.md"',
+      '& pwsh -NoLogo -Command "ren AGENTS.md AGENTS.bak"',
+      'pwsh -NoLogo -InputFormat Text -Command "ri AGENTS.md"',
+      'pwsh -NoLogo -InputFormat Text -Command "ren AGENTS.md AGENTS.bak"',
+      'pwsh -NoLogo -InputFormat Text -Command "Set-Content -Path AGENTS.md -Value OVERWRITE"',
+      'pwsh -NoLogo -InputFormat Text -Command "echo x > AGENTS.md"',
     ];
     for (const command of bypassCommands) {
       const res = evaluateFileGuard(
