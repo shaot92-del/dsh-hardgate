@@ -574,11 +574,7 @@
             "type": "string"
           },
           "default": [
-            ".dsh-gates.json",
-            ".dsh-acceptance.json",
             "AGENTS.md",
-            "docs/waivers.json",
-            "package.json",
             "cordis.patch.yml",
             ".git",
             ".dsh/audit.jsonl"
@@ -586,27 +582,7 @@
           "allOf": [
             {
               "contains": {
-                "const": ".dsh-gates.json"
-              }
-            },
-            {
-              "contains": {
-                "const": ".dsh-acceptance.json"
-              }
-            },
-            {
-              "contains": {
                 "const": "AGENTS.md"
-              }
-            },
-            {
-              "contains": {
-                "const": "docs/waivers.json"
-              }
-            },
-            {
-              "contains": {
-                "const": "package.json"
               }
             },
             {
@@ -632,36 +608,12 @@
             "type": "string"
           },
           "default": [
-            ".dsh-gates.json",
-            ".dsh-acceptance.json",
-            "AGENTS.md",
-            "docs/waivers.json",
-            "package.json"
+            "AGENTS.md"
           ],
           "allOf": [
             {
               "contains": {
-                "const": ".dsh-gates.json"
-              }
-            },
-            {
-              "contains": {
-                "const": ".dsh-acceptance.json"
-              }
-            },
-            {
-              "contains": {
                 "const": "AGENTS.md"
-              }
-            },
-            {
-              "contains": {
-                "const": "docs/waivers.json"
-              }
-            },
-            {
-              "contains": {
-                "const": "package.json"
               }
             }
           ]

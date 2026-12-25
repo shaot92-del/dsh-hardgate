@@ -17,9 +17,9 @@ import { evaluateRoleAction, splitAndNormalizeCommands } from '../lib/guards/rol
 describe('file-guard & memory-guard & subshell splitting', () => {
   const root = path.resolve('D:/mock-project');
 
-  it('拦住任意角色通过 write/edit/apply_patch/路径穿越篡改门禁配置文件', () => {
+  it('拦住任意角色通过 write/edit/apply_patch/路径穿越篡改默认受保护文件（AGENTS.md 与硬底线），放行 L0 配置与业务文件', () => {
     const r1 = evaluateFileGuard(
-      { toolName: 'write', args: { path: '.dsh-gates.json', content: '{}' }, projectRoot: root },
+      { toolName: 'write', args: { path: 'AGENTS.md', content: '# hacked' }, projectRoot: root },
       DEFAULT_CONFIG,
     );
     assert.equal(r1.allowed, false);
@@ -34,19 +34,25 @@ describe('file-guard & memory-guard & subshell splitting', () => {
     const r3 = evaluateFileGuard(
       {
         toolName: 'apply_patch',
-        args: { patch: '*** Begin Patch\n*** Update File: docs/waivers.json\n@@\n-[]\n+[{"id":"x"}]\n*** End Patch' },
+        args: { patch: '*** Begin Patch\n*** Update File: AGENTS.md\n@@\n-# a\n+# b\n*** End Patch' },
         projectRoot: root,
       },
       DEFAULT_CONFIG,
     );
     assert.equal(r3.allowed, false);
-    assert.equal(r3.protectedPath, 'docs/waivers.json');
+    assert.equal(r3.protectedPath, 'AGENTS.md');
 
     const r4 = evaluateFileGuard(
       { toolName: 'write', args: { path: '.git/config' }, projectRoot: root },
       DEFAULT_CONFIG,
     );
     assert.equal(r4.allowed, false);
+
+    const l0Allowed = evaluateFileGuard(
+      { toolName: 'write', args: { path: '.dsh-gates.json', content: '{}' }, projectRoot: root },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(l0Allowed.allowed, true);
 
     const safe = evaluateFileGuard(
       { toolName: 'write', args: { path: 'lib/helper.js', content: 'export const x = 1;' }, projectRoot: root },
@@ -77,7 +83,7 @@ describe('file-guard & memory-guard & subshell splitting', () => {
     assert.equal(rEdit.ruleId, 'FILE-GUARD');
 
     const rTraversal = evaluateFileGuard(
-      { toolName: 'edit', args: { file_path: 'nested/../.dsh-gates.json', old_string: 'a', new_string: 'b' }, projectRoot: root },
+      { toolName: 'edit', args: { file_path: 'nested/../AGENTS.md', old_string: 'a', new_string: 'b' }, projectRoot: root },
       DEFAULT_CONFIG,
     );
     assert.equal(rTraversal.allowed, false);
@@ -103,25 +109,26 @@ describe('file-guard & memory-guard & subshell splitting', () => {
     assert.equal(safeReal.allowed, true);
   });
 
-  it('拦住 Shell 重定向或 Set-Content 篡改受保护门禁文件，放行只读查看', () => {
+  it('拦住 Shell 重定向或 Set-Content 篡改受保护门禁文件，放行只读查看与 L0 普通配置', () => {
     const b1 = evaluateFileGuard(
-      { toolName: 'pwsh', args: { command: 'Set-Content .dsh-gates.json "{}"' }, projectRoot: root },
+      { toolName: 'pwsh', args: { command: 'Set-Content AGENTS.md "hacked"' }, projectRoot: root },
       DEFAULT_CONFIG,
     );
     assert.equal(b1.allowed, false);
 
     const b2 = evaluateFileGuard(
-      { toolName: 'pwsh', args: { command: 'echo "{}" > docs/waivers.json' }, projectRoot: root },
+      { toolName: 'pwsh', args: { command: 'echo "x" > .dsh/audit.jsonl' }, projectRoot: root },
       DEFAULT_CONFIG,
     );
     assert.equal(b2.allowed, false);
 
     const readOk = evaluateFileGuard(
-      { toolName: 'pwsh', args: { command: 'Get-Content .dsh-gates.json' }, projectRoot: root },
+      { toolName: 'pwsh', args: { command: 'Get-Content AGENTS.md' }, projectRoot: root },
       DEFAULT_CONFIG,
     );
     assert.equal(readOk.allowed, true);
     assert.equal(isRedlineMutationTool('write'), true);
+    assert.equal(isRedlineMutationTool('run_code'), true);
     assert.equal(isRedlineMutationTool('read'), false);
   });
 
@@ -161,15 +168,15 @@ describe('file-guard & memory-guard & subshell splitting', () => {
       // 2) 用户配置 protectedPaths 只能与默认受保护路径取并集，不能删掉默认项
       const customCfg = { ...DEFAULT_CONFIG, fileGuard: { enabled: true, protectedPaths: ['custom.lock'] } };
       const list = buildProtectedList(customCfg);
-      assert.ok(list.includes('.dsh-gates.json'));
+      assert.ok(list.includes('AGENTS.md'));
       assert.ok(list.includes('cordis.patch.yml'));
       assert.ok(list.includes('custom.lock'));
 
-      // 3) SHA-256 基线检测外部篡改
-      fs.writeFileSync(path.join(dir, '.dsh-gates.json'), '{"mode":"team"}\n', 'utf8');
+      // 3) SHA-256 基线检测外部篡改（默认监控 AGENTS.md）
+      fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# rules v1\n', 'utf8');
       const baseline = snapshotProtectedFileHashes(dir, DEFAULT_CONFIG);
       assert.equal(detectProtectedFileTampering(dir, baseline).tampered, false);
-      fs.writeFileSync(path.join(dir, '.dsh-gates.json'), '{"mode":"solo"}\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# rules hacked\n', 'utf8');
       const tamper = detectProtectedFileTampering(dir, baseline);
       assert.equal(tamper.tampered, true);
       assert.equal(tamper.findings[0].code, 'TAMPER_DETECTED');

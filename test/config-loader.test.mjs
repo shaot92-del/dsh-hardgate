@@ -254,7 +254,7 @@ describe('config-loader', () => {
       ['fileGuard.immutablePaths=[]', { fileGuard: { immutablePaths: [] } }, /immutablePaths/],
       ['fileGuard.immutablePaths 移除默认', { fileGuard: { immutablePaths: [F.immutablePaths[0]] } }, /immutablePaths/],
       ['fileGuard.approvablePaths=[]', { fileGuard: { approvablePaths: [] } }, /approvablePaths/],
-      ['fileGuard.approvablePaths 移除默认', { fileGuard: { approvablePaths: [F.approvablePaths[0]] } }, /approvablePaths/],
+      ['fileGuard.approvablePaths 移除默认', { fileGuard: { approvablePaths: ['other-rule.md'] } }, /approvablePaths/],
       [
         'fileGuard.approvablePaths 覆盖 immutable 路径',
         { fileGuard: { approvablePaths: [...F.approvablePaths, '.git/config'] } },
@@ -835,13 +835,17 @@ describe('config-loader', () => {
     assert.ok(errs.length >= 3);
   });
 
-  it('DEFAULT_CONFIG.fileGuard、运行时保护集、init 生成配置与 Schema 默认值一致（含 package.json）', () => {
+  it('DEFAULT_CONFIG.fileGuard、运行时保护集、init 生成配置与 Schema 默认值一致（v0.3.0 最小集，默认放行 package.json）', () => {
     assert.deepEqual(DEFAULT_CONFIG.fileGuard.protectedPaths, DEFAULT_PROTECTED_PATHS);
     assert.deepEqual(DEFAULT_CONFIG.fileGuard.approvablePaths, DEFAULT_APPROVABLE_PATHS);
     assert.deepEqual(DEFAULT_CONFIG.fileGuard.immutablePaths, DEFAULT_IMMUTABLE_PATHS);
-    assert.ok(DEFAULT_PROTECTED_PATHS.includes('package.json'));
-    assert.ok(DEFAULT_APPROVABLE_PATHS.includes('package.json'));
+    assert.deepEqual(DEFAULT_PROTECTED_PATHS, ['AGENTS.md', 'cordis.patch.yml', '.git', '.dsh/audit.jsonl']);
+    assert.deepEqual(DEFAULT_APPROVABLE_PATHS, ['AGENTS.md']);
     assert.equal(DEFAULT_IMMUTABLE_PATHS.includes('package.json'), false);
+    for (const file of ['package.json', '.dsh-gates.json', '.dsh-acceptance.json', 'docs/waivers.json']) {
+      assert.equal(DEFAULT_PROTECTED_PATHS.includes(file), false, `${file} 已移出默认保护（L0 放行）`);
+      assert.equal(DEFAULT_APPROVABLE_PATHS.includes(file), false, `${file} 已移出默认可审批（L0 放行）`);
+    }
     for (const field of ['protectedPaths', 'approvablePaths', 'immutablePaths']) {
       assert.deepEqual(
         SCHEMA.properties.fileGuard.properties[field].default,
@@ -855,9 +859,10 @@ describe('config-loader', () => {
       const init = spawnSync(process.execPath, [CLI_PATH, 'init', '--root', dir], { encoding: 'utf8' });
       assert.equal(init.status, 0, init.stderr || init.stdout);
       const generated = JSON.parse(fs.readFileSync(path.join(dir, '.dsh-gates.json'), 'utf8'));
+      assert.equal(generated.configVersion, 2);
       assert.deepEqual(generated.fileGuard, DEFAULT_CONFIG.fileGuard);
-      assert.ok(generated.fileGuard.protectedPaths.includes('package.json'));
-      assert.ok(generated.fileGuard.approvablePaths.includes('package.json'));
+      assert.equal(generated.fileGuard.protectedPaths.includes('package.json'), false);
+      assert.equal(generated.fileGuard.approvablePaths.includes('package.json'), false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -964,10 +969,11 @@ describe('config-loader', () => {
       ],
       ['fileGuard.enabled=false', { fileGuard: { enabled: false } }],
       ['fileGuard.protectedPaths=[]', { fileGuard: { protectedPaths: [] } }],
-      ['fileGuard.protectedPaths 删除 package.json', { fileGuard: { protectedPaths: F.protectedPaths.filter((p) => p !== 'package.json') } }],
+      ['fileGuard.protectedPaths 删除 AGENTS.md', { fileGuard: { protectedPaths: F.protectedPaths.filter((p) => p !== 'AGENTS.md') } }],
+      ['fileGuard.protectedPaths 删除 .git', { fileGuard: { protectedPaths: F.protectedPaths.filter((p) => p !== '.git') } }],
       ['fileGuard.immutablePaths=[]', { fileGuard: { immutablePaths: [] } }],
       ['fileGuard.approvablePaths=[]', { fileGuard: { approvablePaths: [] } }],
-      ['fileGuard.approvablePaths 删除 package.json', { fileGuard: { approvablePaths: F.approvablePaths.filter((p) => p !== 'package.json') } }],
+      ['fileGuard.approvablePaths 移除默认 AGENTS.md（仅留自定义项）', { fileGuard: { approvablePaths: ['other-rule.md'] } }],
       ['antiFakeGreen.enabled=false', { antiFakeGreen: { enabled: false } }],
       ['antiFakeGreen.forbidTestAssertionRemoval=false', { antiFakeGreen: { forbidTestAssertionRemoval: false } }],
       ['antiFakeGreen.treatSkipAsFail=false', { antiFakeGreen: { treatSkipAsFail: false } }],
@@ -991,7 +997,7 @@ describe('config-loader', () => {
     assert.ok(P.absoluteClaims.triggers.length > 0);
   });
 
-  it('旧版 v0.2.0 init 默认配置自动迁移：补齐 package.json 且 errors 为空', () => {
+  it('旧版 v0.2.0 init 默认配置自动迁移：标记 configVersion 2、errors 为空且不重新引入 package.json 拦截', () => {
     const dir = makeTempDir();
     try {
       const legacy = makeLegacyV020Config();
@@ -999,11 +1005,21 @@ describe('config-loader', () => {
       const res = loadGateConfig(dir);
       assert.deepEqual(res.errors, []);
       assert.equal(res.config.configVersion, 2);
-      assert.deepEqual(res.config.fileGuard.protectedPaths, DEFAULT_CONFIG.fileGuard.protectedPaths);
-      assert.deepEqual(res.config.fileGuard.approvablePaths, DEFAULT_CONFIG.fileGuard.approvablePaths);
+      assert.deepEqual(res.config.fileGuard.protectedPaths, [
+        ...DEFAULT_CONFIG.fileGuard.protectedPaths,
+        '.dsh-gates.json',
+        '.dsh-acceptance.json',
+        'docs/waivers.json',
+      ]);
+      assert.deepEqual(res.config.fileGuard.approvablePaths, [
+        ...DEFAULT_CONFIG.fileGuard.approvablePaths,
+        '.dsh-gates.json',
+        '.dsh-acceptance.json',
+        'docs/waivers.json',
+      ]);
       assert.deepEqual(res.config.fileGuard.immutablePaths, DEFAULT_CONFIG.fileGuard.immutablePaths);
-      assert.ok(res.config.fileGuard.protectedPaths.includes('package.json'));
-      assert.ok(res.config.fileGuard.approvablePaths.includes('package.json'));
+      assert.equal(res.config.fileGuard.protectedPaths.includes('package.json'), false);
+      assert.equal(res.config.fileGuard.approvablePaths.includes('package.json'), false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -1047,8 +1063,20 @@ describe('config-loader', () => {
         '(^|/)tests/',
       ]);
       assert.equal(res.config.fileGuard.humanApproval, 'deny');
-      assert.deepEqual(res.config.fileGuard.protectedPaths, [...DEFAULT_CONFIG.fileGuard.protectedPaths, 'extra/private.txt']);
-      assert.deepEqual(res.config.fileGuard.approvablePaths, [...DEFAULT_CONFIG.fileGuard.approvablePaths, 'docs/extra.md']);
+      assert.deepEqual(res.config.fileGuard.protectedPaths, [
+        ...DEFAULT_CONFIG.fileGuard.protectedPaths,
+        '.dsh-gates.json',
+        '.dsh-acceptance.json',
+        'docs/waivers.json',
+        'extra/private.txt',
+      ]);
+      assert.deepEqual(res.config.fileGuard.approvablePaths, [
+        ...DEFAULT_CONFIG.fileGuard.approvablePaths,
+        '.dsh-gates.json',
+        '.dsh-acceptance.json',
+        'docs/waivers.json',
+        'docs/extra.md',
+      ]);
       assert.deepEqual(res.config.fileGuard.immutablePaths, [...DEFAULT_CONFIG.fileGuard.immutablePaths, 'release/']);
       assert.equal(res.config.memoryGuard.maxLines, 200);
       assert.equal(res.config.memoryGuard.maxBytes, 16384);
@@ -1058,20 +1086,32 @@ describe('config-loader', () => {
     }
   });
 
-  it('新版配置显式删除 package.json 仍被拒绝并回落安全默认', () => {
+  it('新版配置删除必保基线（AGENTS.md）仍被拒绝并回落安全默认；package.json 不属必保项', () => {
     const dir = makeTempDir();
     try {
+      // v0.3.0：package.json 不在默认保护内；显式列入后移除也合法（属 L0 放行）。
+      const withPkg = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+      withPkg.fileGuard.protectedPaths.push('package.json');
+      withPkg.fileGuard.approvablePaths.push('package.json');
+      assert.deepEqual(validateGateConfig(withPkg), []);
+      assert.equal(migrateLegacyGateConfig(withPkg).migrated, false);
+      const withoutPkg = JSON.parse(JSON.stringify(withPkg));
+      withoutPkg.fileGuard.protectedPaths = withoutPkg.fileGuard.protectedPaths.filter((p) => p !== 'package.json');
+      withoutPkg.fileGuard.approvablePaths = withoutPkg.fileGuard.approvablePaths.filter((p) => p !== 'package.json');
+      assert.deepEqual(validateGateConfig(withoutPkg), []);
+
+      // 必保基线仍不可删：新版配置删除 AGENTS.md 必须报错并回落安全默认。
       const modern = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-      modern.fileGuard.protectedPaths = modern.fileGuard.protectedPaths.filter((p) => p !== 'package.json');
-      modern.fileGuard.approvablePaths = modern.fileGuard.approvablePaths.filter((p) => p !== 'package.json');
+      modern.fileGuard.protectedPaths = modern.fileGuard.protectedPaths.filter((p) => p !== 'AGENTS.md');
+      modern.fileGuard.approvablePaths = modern.fileGuard.approvablePaths.filter((p) => p !== 'AGENTS.md');
       assert.equal(migrateLegacyGateConfig(modern).migrated, false);
-      assert.ok(validateGateConfig(modern).some((e) => e.includes('fileGuard.protectedPaths') && e.includes('package.json')));
-      assert.ok(validateGateConfig(modern).some((e) => e.includes('fileGuard.approvablePaths') && e.includes('package.json')));
+      assert.ok(validateGateConfig(modern).some((e) => e.includes('fileGuard.protectedPaths') && e.includes('AGENTS.md')));
+      assert.ok(validateGateConfig(modern).some((e) => e.includes('fileGuard.approvablePaths') && e.includes('AGENTS.md')));
 
       fs.writeFileSync(path.join(dir, '.dsh-gates.json'), JSON.stringify(modern, null, 2), 'utf8');
       const res = loadGateConfig(dir);
-      assert.ok(res.errors.some((e) => e.includes('fileGuard.protectedPaths') && e.includes('package.json')));
-      assert.ok(res.errors.some((e) => e.includes('fileGuard.approvablePaths') && e.includes('package.json')));
+      assert.ok(res.errors.some((e) => e.includes('fileGuard.protectedPaths') && e.includes('AGENTS.md')));
+      assert.ok(res.errors.some((e) => e.includes('fileGuard.approvablePaths') && e.includes('AGENTS.md')));
       assert.deepEqual(res.config.fileGuard.protectedPaths, DEFAULT_PROTECTED_PATHS);
       assert.deepEqual(res.config.fileGuard.approvablePaths, DEFAULT_APPROVABLE_PATHS);
     } finally {
@@ -1087,21 +1127,27 @@ describe('config-loader', () => {
       assert.equal(migrateLegacyGateConfig(broken).migrated, false);
       assert.deepEqual(migrateLegacyGateConfig(broken).config, broken);
       const brokenErrors = validateGateConfig(broken);
-      assert.ok(brokenErrors.some((e) => e.includes('fileGuard.protectedPaths') && e.includes('package.json')));
       assert.ok(brokenErrors.some((e) => e.includes('fileGuard.protectedPaths') && e.includes('.git')));
+      assert.equal(brokenErrors.some((e) => e.includes('fileGuard.protectedPaths') && e.includes('package.json')), false);
       fs.writeFileSync(path.join(dir, '.dsh-gates.json'), JSON.stringify(broken, null, 2), 'utf8');
       const res = loadGateConfig(dir);
-      assert.ok(res.errors.length >= 2);
+      assert.ok(res.errors.length >= 1);
       assert.deepEqual(res.config.fileGuard.protectedPaths, DEFAULT_PROTECTED_PATHS);
       assert.deepEqual(res.config.fileGuard.approvablePaths, DEFAULT_APPROVABLE_PATHS);
 
-      // 仅一侧含 package.json 的不对称形状也不是旧 init 产物，不得自动补另一侧。
+      // 单侧显式声明 package.json 属新版合法的收紧配置，不再被当作旧 init 自动迁移，也不影响校验通过。
       const asymmetric = makeLegacyV020Config();
       asymmetric.fileGuard.protectedPaths.push('package.json');
       assert.equal(migrateLegacyGateConfig(asymmetric).migrated, false);
+      assert.deepEqual(validateGateConfig(asymmetric), []);
+
+      // 真正的缺项（approvablePaths 少了必保的 AGENTS.md）仍不得自动补，fail-closed。
+      const missingApprovable = makeLegacyV020Config();
+      missingApprovable.fileGuard.approvablePaths = missingApprovable.fileGuard.approvablePaths.filter((p) => p !== 'AGENTS.md');
+      assert.equal(migrateLegacyGateConfig(missingApprovable).migrated, false);
       assert.ok(
-        validateGateConfig(asymmetric).some(
-          (e) => e.includes('fileGuard.approvablePaths') && e.includes('package.json'),
+        validateGateConfig(missingApprovable).some(
+          (e) => e.includes('fileGuard.approvablePaths') && e.includes('AGENTS.md'),
         ),
       );
     } finally {

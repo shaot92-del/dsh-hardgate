@@ -122,20 +122,23 @@ describe('gate-verify & semantic-prompt & CLI', () => {
     }
   });
 
-  it('旧版 v0.2.0 形状配置经 runGateVerify 自动迁移后不因配置校验 BLOCK，且运行时保护含 package.json', () => {
+  it('旧版 v0.2.0 形状配置经 runGateVerify 自动迁移后不因配置校验 BLOCK，且不重新引入 package.json 拦截', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-legacy-verify-'));
     try {
       initTempGitRepo(dir);
       const legacy = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
       delete legacy.configVersion;
-      legacy.fileGuard.protectedPaths = legacy.fileGuard.protectedPaths.filter((p) => p !== 'package.json');
-      legacy.fileGuard.approvablePaths = legacy.fileGuard.approvablePaths.filter((p) => p !== 'package.json');
+      // 还原 v0.2.0 init 当时的额外规则文件保护（旧版没有 package.json）。
+      legacy.fileGuard.protectedPaths.push('.dsh-gates.json', '.dsh-acceptance.json', 'docs/waivers.json');
+      legacy.fileGuard.approvablePaths.push('.dsh-gates.json', '.dsh-acceptance.json', 'docs/waivers.json');
       fs.writeFileSync(path.join(dir, '.dsh-gates.json'), JSON.stringify(legacy, null, 2), 'utf8');
 
       const loaded = loadGateConfig(dir);
       assert.deepEqual(loaded.errors, []);
-      assert.ok(loaded.config.fileGuard.protectedPaths.includes('package.json'));
-      assert.ok(loaded.config.fileGuard.approvablePaths.includes('package.json'));
+      assert.equal(loaded.config.configVersion, 2);
+      assert.equal(loaded.config.fileGuard.protectedPaths.includes('package.json'), false);
+      assert.equal(loaded.config.fileGuard.approvablePaths.includes('package.json'), false);
+      assert.deepEqual(loaded.config.fileGuard.immutablePaths, DEFAULT_CONFIG.fileGuard.immutablePaths);
 
       const report = runGateVerify({ projectRoot: dir });
       assert.equal(report.verdict, 'PASS');
