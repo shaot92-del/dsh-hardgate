@@ -1,6 +1,6 @@
 {
   "name": "dsh-hardgate",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "DSH 硬门禁管理员：面向 DeepSeek Harness 的零依赖工程治理与 0-Token 机械门禁插件",
   "type": "module",
   "repository": {

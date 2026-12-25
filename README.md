@@ -6,14 +6,15 @@
 > **给不会编程的人用的 AI 监工：AI 说做完了，它替你验收是不是真做完了。**
 > 一句话原则：**不让 AI 自己给自己判卷，也不让它改卷子的评分标准。**
 
-不会写代码的人用 AI 搭产品时，最难辨别的是 AI 一句“全部通过”——它可能为了过关偷偷删掉了检查项，或者顺手改了你的规则文件。`dsh-hardgate` 是零外部依赖的本地机械监工（提供独立 CLI 与 DeepSeek Harness `0.3.0-rc.4+` 插件两种用法），用客观证据替你盯住结果。
+不会写代码的人用 AI 搭产品时，最难辨别的是 AI 一句“全部通过”——它可能为了过关偷偷删掉了检查项，或者顺手改了你的规则文件。`dsh-hardgate` 是零外部依赖的本地机械监工（提供独立 CLI 与 DeepSeek Harness `0.3.0-rc.4+` 插件两种用法，v0.3.0 起兼容 rc.5 的 own-scope 工具语义），用客观证据替你盯住结果。
 
 ## 它主要替你守住 4 件事
 
 1. **不让 AI 改评分标准（规则自保护 + 人类一次性确认）**
    - 硬底线文件（`.git`、`cordis.patch.yml`、`.dsh/audit.jsonl`）：始终拦截，不弹窗。
-   - 规则、验收与包清单文件（`.dsh-gates.json`、`.dsh-acceptance.json`、`AGENTS.md`、`docs/waivers.json`、`package.json`）：子代理改直接硬拒；主对话通过结构化写入工具修改时会触发宿主原生一次性审批弹窗（仅“允许一次 / 拒绝”，无“始终允许”）。点允许后自动记入 `.dsh/audit.jsonl`，体检报告会标出 `HUMAN_OVERRIDE ×N`。通过 `npm` / `yarn` / `pnpm` 的 `pkg` / `version` / `init` 等子命令直接改写 `package.json` 始终硬拒，不进入审批。
-   - 外部绕过篡改：插件启动时记录受保护文件 SHA-256 基线，运行中若被偷偷改动直接报 `TAMPER_DETECTED`。
+   - `AGENTS.md`（含子目录与用户级 `AGENTS.md`）：v0.3.0 默认唯一保留 L1 确认的规则文件。子代理、Shell、`run_code` 改写直接硬拒；主对话在普通审批档走宿主原生一次性审批，在「完全权限」且宿主提供 `userQuestions` 时改为弹出 2 选 1 确认卡（仅“允许本次修改 / 拒绝”，无“始终允许”）。批准后签发同会话、同文件 3 分钟放行令牌，写入后核销并记入 `.dsh/audit.jsonl`（体检标出 `HUMAN_OVERRIDE ×N`）；拒绝、空选、超时或通道异常一律拦截，无 `userQuestions` 时回退宿主审批或拒绝，不静默放行。
+   - `package.json`、`.dsh-gates.json`、`.dsh-acceptance.json`、`docs/waivers.json` 与 `npm` / `yarn` / `pnpm` 的 `version` / `pkg` / `init` 等常规发版命令已移出默认拦截与弹窗清单（L0 放行），不再阻断发版；仍可在 `.dsh-gates.json` 的 `fileGuard` 中显式追加保护。
+   - 外部绕过篡改：插件启动时记录生效的受保护文件 SHA-256 基线，运行中若被偷偷改动直接报 `TAMPER_DETECTED`。
 2. **不让 AI 删测试“造假绿”（反假绿）**
    - 启动时锁定 `sessionBaseSha` 作为比对基准，防止 AI “先 `git commit` 洗白”。
    - 检查测试文件是否净删断言、注释断言、或新增 `.skip` / `.only` / `xit` / `it.todo` 等跳过标记（支持中文文件名、`--no-renames` 与未跟踪测试文件）。
@@ -26,7 +27,7 @@
 
 > **能力与边界说明**：本项目初衷是**把 `AGENTS.md` 里的软约定变成零依赖的硬门禁**（防忘规矩、防改评分标准、防删断言造假绿、防漏密钥），**不是操作系统级安全沙箱**，也不承诺在任意图灵完备 Shell 下绝对防住恶意对抗。高安全隔离场景请配合 OS 权限、容器或服务端 CI 门禁使用。内核零外部依赖且不 import `@deepseek-ai/*`，DSH 只是第一个接入宿主。
 
-> **审批会等人，也可能耗时（诚实使用提醒）**：本插件的规则自保护依赖宿主原生审批，而审批需要同步等待人工响应。如果会话处于会弹审批窗的权限档，而人暂时不在电脑前，或上班时无法点到审批按钮，对话会一直停在等待审批的状态——**我们实际使用时曾因此卡了十几个小时**；回到电脑前点一次「允许一次」或「拒绝」即可继续。子代理不能直接向人弹审批，遇到受保护的文件或规则时会被直接拒绝，或交回主对话向用户申请；任务被门禁拦住、等待复核或审批可能比预期更花时间，**我们也遇到过子代理因被门禁阻拦而跑了很久**。建议在有人能及时处理审批时操作受保护文件或规则。另外，若会话预设为「完全权限」，宿主不会弹审批窗，受保护写入会被直接拒绝，而不是静默放行。
+> **审批会等人，也可能耗时（诚实使用提醒）**：本插件的规则自保护在普通审批档依赖宿主原生审批，而审批需要同步等待人工响应。如果会话处于会弹审批窗的权限档，而人暂时不在电脑前，或上班时无法点到审批按钮，对话会一直停在等待审批的状态——**我们实际使用时曾因此卡了十几个小时**；回到电脑前点一次「允许一次」或「拒绝」即可继续。子代理不能直接向人弹审批，遇到受保护的文件或规则时会被直接拒绝，或交回主对话向用户申请；任务被门禁拦住、等待复核或审批可能比预期更花时间，**我们也遇到过子代理因被门禁阻拦而跑了很久**。建议在有人能及时处理审批时操作受保护文件或规则。另外，若会话预设为「完全权限」，宿主不会弹原生的「允许一次 / 拒绝」审批窗：修改 `AGENTS.md` 会改走宿主 `userQuestions` 的 2 选 1 确认卡（需宿主提供该通道；拒绝、空选、超时、通道不可用或异常均 Fail-Closed），批准后的 3 分钟令牌仅对同会话、同文件生效；硬底线文件、子代理及 `run_code` 写入仍直接拒绝，不会静默放行。
 
 ## 快速开始
 
@@ -82,7 +83,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 }
 ```
 
-### 2. 作为 DSH 插件安装（`0.3.0-rc.4+`）
+### 2. 作为 DSH 插件安装（`0.3.0-rc.4+`，v0.3.0 已兼容 rc.5）
 
 本包提供标准 `cordis.patch.yml`（含 `inject: ['tools']`）与 `package.json` 的 `dsh.bundle.patch` 声明：
 
@@ -100,7 +101,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
     reportPath: ''
 ```
 
-3. 重启 DSH Host 后调用 `hardgate_status`，确认 `agent/created 监听=root`、`restrictBroken=false`、`可选 pre-execute 钩子=root`、`sessionBaseSha` 已锁定即表示就绪。
+3. 重启 DSH Host 后调用 `hardgate_status`，确认 `agent/created 监听=root`、`restrictBroken=false`、`运行时 guard：supported=true` 且 `broken=false`、`可选 pre-execute 钩子=root`、`sessionBaseSha` 已锁定即表示就绪。
 
 ### 3. 单会话一键开关与动态切换（v0.2，仅人类可操作）
 
@@ -114,7 +115,9 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 
 ## 进阶与可选模块（默认低打扰）
 
-- **团队角色边界（LR-01）**：仅在 `mode: 'team'` 下生效，通过 `actx.tools.restrict` 隐藏主控的写入工具；命令拆解采用引号感知分段作为最后兜底（`team` 模式下主控默认保留 `pwsh` 供只读检查，但不是操作系统级进程沙箱；如需彻底禁用终端，可把 `pwsh` 加入 `roles.lead.denyTools`）。
+- **团队角色边界（LR-01）**：仅在 `mode: 'team'` 下生效，通过 `actx.tools.restrict` 隐藏继承的写入工具；DSH 0.3.0-rc.5 起 `restrict` 不会隐藏插件在 agent 自有作用域注册的工具（如作业板的 `sh_write` / `sh_run`），因此在同一作用域注册 `tools.guard` 做单调运行时拒绝，按 `exec.agent` 只拦截该受限会话的主控，子代理与其他会话放行。guard 注册失败时回滚 `restrict` 并报错，不进入半套 `team` 模式；`/hardgate solo` 与插件卸载会成对释放两者。`hardgate_status` 的 `runtimeGuardedSessions` / `restrictResidualVisibleTools` 会如实报告 guard 生效情况和 `restrict` 未隐藏的禁用工具。命令拆解采用引号感知分段作为最后兜底（`team` 模式下主控默认保留 `pwsh` 供只读检查，但不是操作系统级进程沙箱；如需彻底禁用终端，可把 `pwsh` 加入 `roles.lead.denyTools`）。
+- **跨工作区规则文件保护**：结构化写工具除 `projectRoot` 外，还会按当前 DSH 会话工作区（`sessionCwd`）、子目录 `AGENTS.md` 及用户级 `~/.dsh/AGENTS.md` / `~/.agents/AGENTS.md` 归一化匹配（含符号链接/Junction 与大小写）；主对话批准后按真实绝对路径核销 `.dsh/audit.jsonl`，`run_code` 对规则文件与硬底线的写入/修改同样拦截。
+- **Shell 只读命令防误杀**：剥离外层子壳后按引号感知分段校验，忽略 `2>&1`、`2>$null`、引号内 `>` 与关键字及重定向到非受保护临时文件的只读命令；真实重定向写入或修改受保护文件仍硬阻断。
 - **防泄密扫描（LR-05）**：扫描证据/日志/备份目录，高危凭据默认 `BLOCK`（输出自动打码），个人路径与内网 IP 默认 `WARN`。扫描因符号链接、超大文件、二进制、不可读文件/目录或特殊文件而跳过任何内容时（`skippedFiles > 0`），按 fail-closed 返回 `BLOCK` 并附 `reason` / `skipDetails`，不会静默 PASS；配置中的 `ignorePaths` 属于显式排除项，单独计入 `ignoredFiles`。
 - **汇报要素提醒（LR-04 / LR-08）**：默认降级为 `WARN` 提醒（仅在显式配置 `action: "block"` 时阻断）。
 - **豁免台账（LR-06）与规则防截断（MEMORY-GUARD）**：按需启用，适合重流程项目。
@@ -126,15 +129,15 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 2. 若不存在，回退解析仓库根目录 `AGENTS.md` 中的 `<!-- dsh-hardgate:start --> ... <!-- dsh-hardgate:end -->`（或 ```` ```json dsh-hardgate ```` 代码块）。
 3. 若两者都不存在，自动启用内置安全默认规则。
 
-仓库级配置（`.dsh-gates.json` 或 `AGENTS.md` 内嵌块）**只能收紧、不能削弱**内置安全基线：`secrets.action` 必须为 `block`、`secrets.enabled` / 各项检测与 `maxFileBytes` 不得放宽、`ignorePaths` 不得新增；默认基线数组只能追加、不能清空或用子集替换，且不得含空白项——包括 `secrets.scanDirs` / `patterns`、`roles.lead.denyTools` / `denyCommands`、`phraseLinter.absoluteClaims` 与 `apologyCheck` 的 `triggers` / `requiredFields`、`fileGuard.protectedPaths`（默认含 `package.json`） / `immutablePaths` / `approvablePaths`、`antiFakeGreen.testFilePatterns`、`memoryGuard.files`、`semanticReview.checklist`。`fileGuard` / `antiFakeGreen` / `waivers` / `phraseLinter` / `memoryGuard` / `semanticReview` / `acceptance` 的安全开关不得关闭，且 `approvablePaths` 不得把 `immutablePaths` 变为可审批，`memoryGuard` 上限不得比默认宽松；`waivers.ledgerPath` 与 `acceptance.filePath` 不得偏离默认路径，防止重定向绕过默认台账或外部验收契约。`nonCredentialAction: "block"`、`humanApproval: "deny"`、`phraseLinter.action` / `memoryGuard.action: "block"`、`waivers.requireLedgerFile: true`、追加扫描目录/pattern/角色限制或更严格上限等合法收紧允许。削弱配置会产生明确的校验错误，且整份配置不被采用、回落安全内置默认。
+仓库级配置（`.dsh-gates.json` 或 `AGENTS.md` 内嵌块）**只能收紧、不能削弱**内置安全基线：`secrets.action` 必须为 `block`、`secrets.enabled` / 各项检测与 `maxFileBytes` 不得放宽、`ignorePaths` 不得新增；默认基线数组只能追加、不能清空或用子集替换，且不得含空白项——包括 `secrets.scanDirs` / `patterns`、`roles.lead.denyTools` / `denyCommands`、`phraseLinter.absoluteClaims` 与 `apologyCheck` 的 `triggers` / `requiredFields`、`fileGuard.protectedPaths`（v0.3.0 默认必保基线为 `AGENTS.md`、`cordis.patch.yml`、`.git`、`.dsh/audit.jsonl`；`package.json` 等可按需显式追加） / `immutablePaths` / `approvablePaths`（默认仅 `AGENTS.md`）、`antiFakeGreen.testFilePatterns`、`memoryGuard.files`、`semanticReview.checklist`。`fileGuard` / `antiFakeGreen` / `waivers` / `phraseLinter` / `memoryGuard` / `semanticReview` / `acceptance` 的安全开关不得关闭，且 `approvablePaths` 不得把 `immutablePaths` 变为可审批，`memoryGuard` 上限不得比默认宽松；`waivers.ledgerPath` 与 `acceptance.filePath` 不得偏离默认路径，防止重定向绕过默认台账或外部验收契约。`nonCredentialAction: "block"`、`humanApproval: "deny"`、`phraseLinter.action` / `memoryGuard.action: "block"`、`waivers.requireLedgerFile: true`、追加扫描目录/pattern/角色限制或更严格上限等合法收紧允许。削弱配置会产生明确的校验错误，且整份配置不被采用、回落安全内置默认。
 
-**旧配置兼容迁移（v0.2.0 → v0.2.3）**：新版 `init` 生成的配置带 `"configVersion": 2`。为兼容 v0.2.0 已生成的配置，loader 仅对形状可确认为旧版产物的配置执行迁移：`version` 为 `"1.0"`、不带 `configVersion`，且 `fileGuard.protectedPaths` / `approvablePaths` / `immutablePaths` 均完整包含旧版默认项、`protectedPaths` 与 `approvablePaths` 又都不含 `package.json`；满足时才自动补齐 `package.json`、标记 `configVersion: 2`，并保留用户追加的收紧字段。新版配置显式删除 `package.json`、任一非旧版形状的缺项或包含其他削弱项时仍报错并回落安全默认，不做“见缺项就补”的宽放行。
+**旧配置兼容迁移（v0.2.0 → v0.3.0）**：新版 `init` 生成的配置带 `"configVersion": 2`。为兼容 v0.2.0 已生成的配置，loader 仅对形状可确认为旧版产物的配置执行迁移：`version` 为 `"1.0"`、不带 `configVersion`，且 `fileGuard.protectedPaths` / `approvablePaths` / `immutablePaths` 均完整包含当前必保基线、`protectedPaths` 与 `approvablePaths` 又都不含 `package.json`；满足时标记 `configVersion: 2`，保留旧配置已有的额外保护与用户追加的收紧字段，**不再补回 `package.json` 保护**（v0.3.0 默认放行发版链路）。新版配置缺少任一必保基线、非旧版形状的缺项或包含其他削弱项时仍报错并回落安全默认，不做“见缺项就补”的宽放行；显式把 `package.json` 等加入 `protectedPaths` / `approvablePaths` 属于合法收紧。
 
-**Schema 与运行时校验边界**：`schemas/gates.schema.json` 仅作为编辑器辅助与结构/收紧约束参考，与 loader 运行时校验**并非完全等价**（例如个别空白/非法模式、未知字段、非整数或 `acceptance.items` 回退字段的接受范围可能不同）；最终配置是否被接受、合并后实际生效的值，一律以 `loadGateConfig` / `validateGateConfig` 的运行时结果为准。
+**Schema 与运行时校验边界**：`schemas/gates.schema.json` 仅作为编辑器辅助与结构/收紧约束参考，与 loader 运行时校验**并非完全等价**（例如个别空白/非法模式、未知字段、非整数或 `acceptance.items` 回退字段的接受范围可能不同；v0.3.0 已将 Schema 的 `fileGuard` 默认值与运行时默认最小集对齐，但两者仍非完全等价）；最终配置是否被接受、合并后实际生效的值，一律以 `loadGateConfig` / `validateGateConfig` 的运行时结果为准。
 
 ## 运行本仓库自测
 
-当前 `v0.2.3` 基线包含 **95 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试、Schema 默认与运行时代表性收紧规则校验、v0.2.0 旧配置形状受限迁移与 check-pack 实际 tag 核对行为）：
+当前 `v0.3.0` 包含 **107 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试、Schema 默认与运行时代表性收紧规则校验、v0.2.0 旧配置形状受限迁移与 check-pack 实际 tag 核对行为，还有 DSH 0.3.0-rc.5 own-scope 工具的 guard 兜底、回滚、按会话释放与状态诚实探测回归测试，以及跨工作区/全局 `AGENTS.md` 保护、Shell 只读防误杀、完全权限确认卡与 3 分钟放行令牌、L0 发版命令放行和 `run_code` 防绕过回归测试）：
 
 ```bash
 npm test
