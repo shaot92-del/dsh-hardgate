@@ -67,10 +67,29 @@ describe('v0.2 用户自定验收契约 + 大白话监工报告 + 第三方大�
     }
   });
 
-  it('FILE-GUARD 默认保护 .dsh-acceptance.json：子代理硬拒，主对话走原生一次性 ask', () => {
+  it('FILE-GUARD 默认仅拦截 AGENTS.md（.dsh-acceptance.json 归入 L0 放行；显式配置后仍可保护）', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-accept-guard-'));
     try {
       const { config } = loadGateConfig(dir);
+      const defaultLead = evaluateFileGuard(
+        {
+          toolName: 'write',
+          args: { file_path: path.join(dir, '.dsh-acceptance.json'), content: '{}' },
+          projectRoot: dir,
+          isSubagent: false,
+        },
+        config,
+      );
+      assert.equal(defaultLead.allowed, true);
+
+      const strictConfig = {
+        ...config,
+        fileGuard: {
+          ...config.fileGuard,
+          protectedPaths: [...config.fileGuard.protectedPaths, '.dsh-acceptance.json'],
+          approvablePaths: [...config.fileGuard.approvablePaths, '.dsh-acceptance.json'],
+        },
+      };
       const subDecision = evaluateFileGuard(
         {
           toolName: 'write',
@@ -78,7 +97,7 @@ describe('v0.2 用户自定验收契约 + 大白话监工报告 + 第三方大�
           projectRoot: dir,
           isSubagent: true,
         },
-        config,
+        strictConfig,
       );
       assert.equal(subDecision.allowed, false);
       assert.equal(subDecision.decisionKind, 'deny');
@@ -90,7 +109,7 @@ describe('v0.2 用户自定验收契约 + 大白话监工报告 + 第三方大�
           projectRoot: dir,
           isSubagent: false,
         },
-        config,
+        strictConfig,
       );
       assert.equal(leadDecision.allowed, false);
       assert.equal(leadDecision.decisionKind, 'ask');

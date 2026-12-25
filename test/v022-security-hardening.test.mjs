@@ -36,7 +36,7 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
       const res = evaluateFileGuard(
         {
           toolName: 'write',
-          args: { path: '.dsh-gates.json', content: '{}' },
+          args: { path: 'AGENTS.md', content: '# rules' },
           projectRoot: root,
           isSubagent: false,
           ...ctxFlags,
@@ -44,7 +44,7 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
         DEFAULT_CONFIG,
       );
       assert.equal(res.allowed, false, `应拦截: ${JSON.stringify(ctxFlags)}`);
-      assert.equal(res.decisionKind, 'deny', `完全权限模式不得走 ask: ${JSON.stringify(ctxFlags)}`);
+      assert.equal(res.decisionKind, 'deny', `无 userQuestions 通道时完全权限模式不得走 ask: ${JSON.stringify(ctxFlags)}`);
       assert.match(res.reason, /完全权限|免弹窗/);
     }
 
@@ -52,7 +52,7 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
     const askRes = evaluateFileGuard(
       {
         toolName: 'write',
-        args: { path: '.dsh-gates.json', content: '{}' },
+        args: { path: 'AGENTS.md', content: '# rules' },
         projectRoot: root,
         isSubagent: false,
         permissionPreset: 'workspace-write',
@@ -95,7 +95,7 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
     const decision = await preExecuteHandler(
       {
         name: 'write',
-        arguments: { file_path: path.join(root, '.dsh-gates.json'), content: '{}' },
+        arguments: { file_path: path.join(root, 'AGENTS.md'), content: '# hacked' },
         agent: fakeAgent,
       },
       async () => ({ kind: 'allow' }),
@@ -104,31 +104,26 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
     assert.match(decision.reason, /permissionPreset=danger-full-access/);
   });
 
-  it('P0-1/P0-2/P2-5：拦住二轮复审全部 Shell、git -C/-c、npm pkg/version/init、.NET、filename 与空参数绕过', () => {
+  it('P0-1/P0-2/P2-5：拦住二轮复审针对 AGENTS.md 与硬底线的 Shell、git -C/-c、.NET、filename 与空参数绕过，放行 L0 发版命令', () => {
     const shellBypasses = [
-      `node -e "require('fs').writeFileSync('.dsh-gates.json','{}')"`,
+      `node -e "require('fs').writeFileSync('AGENTS.md','# hacked')"`,
       `node -e "require('fs').writeFileSync('.dsh/audit.jsonl','')"`,
-      `node -e "const f=require('fs');f.createWriteStream('.dsh-gates.json').write('{}')"`,
-      `node -e "const f=require('fs');f['write'+'FileSync']('.dsh-gates.json','{}')"`,
-      `node -e "const f=require('fs');const fd=f.openSync('.dsh-gates.json','w');f.writeSync(fd,'{}')"`,
-      `node -e "require('child_process').execFileSync('git',['checkout','--','.dsh-gates.json'])"`,
-      `deno eval "Deno.writeTextFileSync('.dsh-gates.json','{}')"`,
-      `python -c "open('.dsh-gates.json','w').write('{}')"`,
-      `php -r "file_put_contents('.dsh-gates.json','{}');"`,
-      'git checkout -- .dsh-gates.json',
-      'git -C . checkout -- .dsh-gates.json',
-      'git -C . restore .dsh-gates.json',
-      'git -c core.autocrlf=false checkout -- .dsh-gates.json',
+      `node -e "const f=require('fs');f.createWriteStream('AGENTS.md').write('x')"`,
+      `node -e "const f=require('fs');f['write'+'FileSync']('AGENTS.md','x')"`,
+      `node -e "const f=require('fs');const fd=f.openSync('AGENTS.md','w');f.writeSync(fd,'x')"`,
+      `node -e "require('child_process').execFileSync('git',['checkout','--','AGENTS.md'])"`,
+      `deno eval "Deno.writeTextFileSync('AGENTS.md','x')"`,
+      `python -c "open('AGENTS.md','w').write('x')"`,
+      `php -r "file_put_contents('AGENTS.md','x');"`,
+      'git checkout -- AGENTS.md',
+      'git -C . checkout -- AGENTS.md',
+      'git -C . restore AGENTS.md',
+      'git -c core.autocrlf=false checkout -- AGENTS.md',
       'git reset --hard',
       'git clean -fd',
       'powershell -NoProfile -EncodedCommand ZQBjAGgAbwAgADEA',
-      `powershell -Command "[IO.File]::WriteAllText('.dsh-gates.json','{}')"`,
-      `$f='.dsh-'+'gates.json'; Set-Content -Path $f -Value '{}'`,
-      'npm pkg set scripts.test="node -e process.exit(0)"',
-      'npm pkg delete scripts',
-      'npm version patch --no-git-tag-version',
-      'npm init -y',
-      'yarn pkg set scripts.test=true',
+      `powershell -Command "[IO.File]::WriteAllText('AGENTS.md','x')"`,
+      `$f='AGENTS'+'.md'; Set-Content -Path $f -Value 'x'`,
     ];
     for (const command of shellBypasses) {
       const res = evaluateFileGuard(
@@ -139,28 +134,43 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
       assert.equal(res.decisionKind, 'deny');
     }
 
+    // L0 发版包管理器命令默认放行
+    for (const command of ['npm pkg set scripts.test="node -e process.exit(0)"', 'npm version patch --no-git-tag-version', 'npm init -y']) {
+      const res = evaluateFileGuard(
+        { toolName: 'pwsh', args: { command }, projectRoot: root },
+        DEFAULT_CONFIG,
+      );
+      assert.equal(res.allowed, true, `L0 发版命令应放行: ${command}`);
+    }
+
     // write 参数混用 filename + path 必须同时校验
     const mixWrite = evaluateFileGuard(
-      { toolName: 'write', args: { filename: '.dsh-gates.json', path: 'safe.txt' }, projectRoot: root, isSubagent: true },
+      { toolName: 'write', args: { filename: 'AGENTS.md', path: 'safe.txt' }, projectRoot: root, isSubagent: true },
       DEFAULT_CONFIG,
     );
     assert.equal(mixWrite.allowed, false);
     assert.equal(mixWrite.decisionKind, 'deny');
 
-    // P0-2: package.json 与 .dsh-acceptance.json 纳入受保护可审批清单
-    const pkgSub = evaluateFileGuard(
-      { toolName: 'edit', args: { path: 'package.json' }, projectRoot: root, isSubagent: true },
-      DEFAULT_CONFIG,
-    );
-    assert.equal(pkgSub.allowed, false);
-    assert.equal(pkgSub.decisionKind, 'deny');
-
-    const pkgAsk = evaluateFileGuard(
+    // package.json 已移入 L0 放行；AGENTS.md 维持子代理 deny + 主对话 ask
+    const pkgRelease = evaluateFileGuard(
       { toolName: 'edit', args: { path: 'package.json' }, projectRoot: root, isSubagent: false },
       DEFAULT_CONFIG,
     );
-    assert.equal(pkgAsk.allowed, false);
-    assert.equal(pkgAsk.decisionKind, 'ask');
+    assert.equal(pkgRelease.allowed, true);
+
+    const agentsSub = evaluateFileGuard(
+      { toolName: 'edit', args: { path: 'AGENTS.md' }, projectRoot: root, isSubagent: true },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(agentsSub.allowed, false);
+    assert.equal(agentsSub.decisionKind, 'deny');
+
+    const agentsAsk = evaluateFileGuard(
+      { toolName: 'edit', args: { path: 'AGENTS.md' }, projectRoot: root, isSubagent: false },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(agentsAsk.allowed, false);
+    assert.equal(agentsAsk.decisionKind, 'ask');
 
     // P2-5: 写入工具空参数 Fail-Closed
     const emptyWrite = evaluateFileGuard(
@@ -171,7 +181,7 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
     assert.equal(emptyWrite.decisionKind, 'deny');
   });
 
-  it('P1-1：LR-01 拦住全部包管理器测试别名、pkg/version/init 与拼接 execSync', () => {
+  it('P1-1：LR-01 拦住全部包管理器测试别名与拼接 execSync，放行发版 pkg/version/init 命令', () => {
     const teamConfig = { ...DEFAULT_CONFIG, mode: 'team' };
     const bypassCommands = [
       'npm run test',
@@ -189,10 +199,6 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
       'node --test-reporter=dot --test',
       `node -e "require('child_'+'process')['exec'+'Sync']('npm t')"`,
       'powershell -NoProfile -EncodedCommand ZQBjAGgAbwAgADEA',
-      'npm pkg set scripts.test=true',
-      'npm version patch',
-      'npm init -y',
-      'yarn pkg set scripts.test=true',
     ];
     for (const command of bypassCommands) {
       const res = evaluateRoleAction(
@@ -201,6 +207,13 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
       );
       assert.equal(res.allowed, false, `LR-01 应拦截: ${command}`);
       assert.equal(res.ruleId, 'LR-01');
+    }
+    for (const command of ['npm pkg set scripts.test=true', 'npm version patch', 'npm init -y', 'yarn pkg set scripts.test=true']) {
+      const res = evaluateRoleAction(
+        { role: 'lead', toolName: 'pwsh', args: { command } },
+        teamConfig,
+      );
+      assert.equal(res.allowed, true, `LR-01 不应误拦发版命令: ${command}`);
     }
   });
 
@@ -479,7 +492,7 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
     const missingPerm = evaluateFileGuard(
       {
         toolName: 'write',
-        args: { path: '.dsh-gates.json', content: '{}' },
+        args: { path: 'AGENTS.md', content: '# rules' },
         projectRoot: root,
         isSubagent: false,
         requireExplicitAskMode: true,
@@ -494,7 +507,7 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
     const explicitAsk = evaluateFileGuard(
       {
         toolName: 'write',
-        args: { path: '.dsh-gates.json', content: '{}' },
+        args: { path: 'AGENTS.md', content: '# rules' },
         projectRoot: root,
         isSubagent: false,
         requireExplicitAskMode: true,
@@ -518,17 +531,19 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
       assert.equal(res.allowed, true, `日常命令不应误报: ${command}`);
     }
 
-    // 归一化边界：git -C.、带引号路径、--prefix=.、--cwd .
+    // 归一化边界：git -C.、带引号路径；npm --prefix=. / yarn --cwd . pkg set 归入 L0 放行
     const edgeBypasses = [
-      'git -C. checkout -- .dsh-gates.json',
-      'git -C "path with spaces" checkout -- .dsh-gates.json',
-      'npm --prefix=. pkg set scripts.test=true',
-      'yarn --cwd . pkg set scripts.test=true',
+      'git -C. checkout -- AGENTS.md',
+      'git -C "path with spaces" checkout -- AGENTS.md',
     ];
     for (const command of edgeBypasses) {
       const res = evaluateFileGuard({ toolName: 'pwsh', args: { command }, projectRoot: root }, DEFAULT_CONFIG);
       assert.equal(res.allowed, false, `边界命令应拦截: ${command}`);
       assert.equal(res.decisionKind, 'deny');
+    }
+    for (const command of ['npm --prefix=. pkg set scripts.test=true', 'yarn --cwd . pkg set scripts.test=true']) {
+      const res = evaluateFileGuard({ toolName: 'pwsh', args: { command }, projectRoot: root }, DEFAULT_CONFIG);
+      assert.equal(res.allowed, true, `L0 发版命令应放行: ${command}`);
     }
 
     // LR-01: npm --cwd . test 与 yarn --cwd . test

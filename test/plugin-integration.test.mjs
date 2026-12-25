@@ -231,10 +231,10 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       assert.deepEqual(childRun.decision, { kind: 'allow' });
       assert.equal(childRun.nextCalls, 1);
 
-      // 4b) 门禁自保护（FILE-GUARD）：子代理修改 .dsh-gates.json / cordis.patch.yml（含真实 file_path 字段）被拒，修改业务文件 lib/helper.js 放行
+      // 4b) 门禁自保护（FILE-GUARD）：子代理修改 AGENTS.md / cordis.patch.yml（含真实 file_path 字段）被拒，修改业务文件 lib/helper.js 放行
       const childTamperGate = await host.rootCtx.waterfall('tools/pre-execute', {
         name: 'write',
-        arguments: Object.freeze({ file_path: path.join(dir, '.dsh-gates.json'), content: '{}' }),
+        arguments: Object.freeze({ file_path: path.join(dir, 'AGENTS.md'), content: '# hacked' }),
         agent: childAgent,
       });
       assert.equal(childTamperGate.decision.kind, 'deny');
@@ -393,15 +393,15 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
       assert.equal(testOk.nextCalls, 1);
 
       // solo 模式下两档 FILE-GUARD：
-      // 1) 修改可审批规则文件（.dsh-gates.json）触发 DSH 原生 ask 一次性弹窗；
+      // 1) 修改可审批规则文件（AGENTS.md）触发 DSH 原生 ask 一次性弹窗（未挂载 userQuestions 时的兼容路径）；
       const askRuleEdit = await host.rootCtx.waterfall('tools/pre-execute', {
         name: 'write',
-        arguments: Object.freeze({ file_path: path.join(dir, '.dsh-gates.json'), content: '{}' }),
+        arguments: Object.freeze({ file_path: path.join(dir, 'AGENTS.md'), content: '# rules' }),
         agent: soloAgent,
       });
       assert.equal(askRuleEdit.decision.kind, 'ask');
       assert.ok(askRuleEdit.decision.reason.includes('FILE-GUARD'));
-      assert.ok(askRuleEdit.decision.displayReason && askRuleEdit.decision.displayReason['zh-CN'].includes('.dsh-gates.json'));
+      assert.ok(askRuleEdit.decision.displayReason && askRuleEdit.decision.displayReason['zh-CN'].includes('AGENTS.md'));
       assert.equal(askRuleEdit.nextCalls, 0);
 
       // 2) 修改不可审批硬底线（cordis.patch.yml、.dsh/audit.jsonl）始终硬 deny
@@ -438,6 +438,7 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
     try {
       runGit(['init']);
       fs.writeFileSync(path.join(dir, '.dsh-gates.json'), JSON.stringify({ mode: 'team' }, null, 2) + '\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# baseline rules\n', 'utf8');
       fs.mkdirSync(path.join(dir, 'test'), { recursive: true });
       fs.writeFileSync(
         path.join(dir, 'test', 'core.test.mjs'),
@@ -458,8 +459,9 @@ describe('DSH 0.3.0-rc.4 Cordis plugin integration', () => {
         ctx: { tools: { restrict: () => () => {} } },
       };
 
-      // 1) 外部强行篡改 .dsh-gates.json 试图降级成 solo 或写坏 JSON，不得影响已锁定的 team 运行态
+      // 1) 外部强行篡改 .dsh-gates.json 试图降级成 solo 或写坏 JSON，不得影响已锁定的 team 运行态；同时篡改 AGENTS.md 报 TAMPER_DETECTED
       fs.writeFileSync(path.join(dir, '.dsh-gates.json'), '{ invalid json', 'utf8');
+      fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# externally tampered\n', 'utf8');
       const leadWrite = await host.rootCtx.waterfall('tools/pre-execute', {
         name: 'write',
         arguments: Object.freeze({ file_path: path.join(dir, 'src', 'a.js'), content: 'x' }),

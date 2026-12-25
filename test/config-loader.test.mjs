@@ -94,7 +94,7 @@ describe('config-loader', () => {
       ['fileGuard.immutablePaths=[]', { fileGuard: { immutablePaths: [] } }, /immutablePaths/],
       ['fileGuard.immutablePaths 移除默认', { fileGuard: { immutablePaths: [F.immutablePaths[0]] } }, /immutablePaths/],
       ['fileGuard.approvablePaths=[]', { fileGuard: { approvablePaths: [] } }, /approvablePaths/],
-      ['fileGuard.approvablePaths 移除默认', { fileGuard: { approvablePaths: [F.approvablePaths[0]] } }, /approvablePaths/],
+      ['fileGuard.approvablePaths 移除默认', { fileGuard: { approvablePaths: ['other-rule.md'] } }, /approvablePaths/],
       [
         'fileGuard.approvablePaths 覆盖 immutable 路径',
         { fileGuard: { approvablePaths: [...F.approvablePaths, '.git/config'] } },
