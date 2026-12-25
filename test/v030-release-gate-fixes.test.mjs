@@ -1,0 +1,287 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DEFAULT_CONFIG } from '../lib/loader/config-loader.js';
+import { classifyToolKind, evaluateFileGuard, isRedlineMutationTool } from '../lib/guards/file-guard.js';
+import { apply as applyPlugin } from '../lib/index.js';
+
+function makeHost({ userQuestions, permissionPreset = 'workspace-write', approvalPolicy = 'ask' } = {}) {
+  let preExecute = null;
+  const mockCtx = {
+    tools: { register: () => () => {} },
+    get: (name) => (name === 'userQuestions' ? userQuestions : undefined),
+    on: (event, fn) => {
+      if (event === 'tools/pre-execute') preExecute = fn;
+      return () => {};
+    },
+    inject: () => ({ dispose: () => {} }),
+  };
+
+  const makeAgent = (id, sessionCwd) => {
+    const session = {
+      id,
+      header: { origin: 'user', delegationDepth: 0, cwd: sessionCwd },
+    };
+    return {
+      id,
+      session,
+      ctx: {
+        get: (name) => {
+          if (name === 'userQuestions') return userQuestions;
+          if (name === 'permissionPresets') return { current: (s) => (s === session ? permissionPreset : undefined) };
+          if (name === 'approval') return { effectivePolicy: (s) => (s === session ? approvalPolicy : undefined) };
+          return undefined;
+        },
+        effect: () => {},
+      },
+    };
+  };
+
+  return { mockCtx, getPreExecute: () => preExecute, makeAgent };
+}
+
+describe('v0.3.0 发布门 P1 修复回归测试（P1-1 ~ P1-6）', () => {
+  const root = path.resolve('D:/mock-project');
+
+  it('P1-1：覆盖 terminal_send、cua_run_code、str_replace_editor 与未知高危工具名（含子代理场景）', () => {
+    assert.equal(classifyToolKind('terminal_send'), 'terminal');
+    assert.equal(classifyToolKind('cua_run_code'), 'code_exec');
+    assert.equal(classifyToolKind('str_replace_editor'), 'write');
+    assert.equal(classifyToolKind('custom_write_file'), 'write');
+    assert.equal(classifyToolKind('custom_run_code'), 'code_exec');
+    assert.equal(classifyToolKind('terminal_read'), 'safe');
+    assert.equal(isRedlineMutationTool('terminal_send'), true);
+    assert.equal(isRedlineMutationTool('cua_run_code'), true);
+    assert.equal(isRedlineMutationTool('terminal_read'), false);
+
+    for (const isSubagent of [false, true]) {
+      const termRes = evaluateFileGuard(
+        { toolName: 'terminal_send', args: { data: 'echo hi > AGENTS.md\n' }, projectRoot: root, isSubagent },
+        DEFAULT_CONFIG,
+      );
+      assert.equal(termRes.allowed, false);
+      assert.equal(termRes.decisionKind, 'deny');
+
+      const cuaRes = evaluateFileGuard(
+        {
+          toolName: 'cua_run_code',
+          args: { code: `const fs = require('node:fs'); fs.writeFileSync('AGENTS.md', 'x');` },
+          projectRoot: root,
+          isSubagent,
+        },
+        DEFAULT_CONFIG,
+      );
+      assert.equal(cuaRes.allowed, false);
+      assert.equal(cuaRes.decisionKind, 'deny');
+
+      const strEdit = evaluateFileGuard(
+        { toolName: 'str_replace_editor', args: { path: 'AGENTS.md' }, projectRoot: root, isSubagent },
+        DEFAULT_CONFIG,
+      );
+      assert.equal(strEdit.allowed, false);
+      assert.equal(strEdit.decisionKind, isSubagent ? 'deny' : 'ask');
+
+      const unknownWrite = evaluateFileGuard(
+        { toolName: 'plugin_write_file', args: { path: 'AGENTS.md' }, projectRoot: root, isSubagent },
+        DEFAULT_CONFIG,
+      );
+      assert.equal(unknownWrite.allowed, false);
+    }
+
+    const unknownNoPath = evaluateFileGuard(
+      { toolName: 'plugin_write_file', args: { raw: 'x' }, projectRoot: root, isSubagent: true },
+      DEFAULT_CONFIG,
+    );
+    assert.equal(unknownNoPath.allowed, false);
+    assert.equal(unknownNoPath.decisionKind, 'deny');
+  });
+
+  it('P1-2 / P1-6：run_code 与 cua_run_code 拦住拆分路径/动态工具名/变量路径写入，且不再被注释误报', () => {
+    const bypassSamples = [
+      `const p = ['AG', 'ENTS.md'].join(''); await fs.writeFile(p, 'x');`,
+      `await tools['write']({ path: 'AGENTS.md', content: 'x' });`,
+      `const fn = fs.writeFile; await fn('AGENTS.md', 'x');`,
+      `const target = 'AGENTS.md'; await fs.writeFileSync(target, 'x');`,
+      `await fs.writeFile(['AG','ENTS.md'].join(''), 'x');`,
+      `await tools.edit({ ...payload });`,
+      `await tools.write({ content: 'no-path' });`,
+      `const r = require('child_process').execSync('echo x');`,
+      `eval("fs.writeFileSync('AGENTS.md','x')");`,
+      `await fs.rename('safe.txt', 'AGENTS.md');`,
+    ];
+    for (const toolName of ['run_code', 'cua_run_code']) {
+      for (const code of bypassSamples) {
+        const res = evaluateFileGuard(
+          { toolName, args: { code }, projectRoot: root, isSubagent: true },
+          DEFAULT_CONFIG,
+        );
+        assert.equal(res.allowed, false, `${toolName} 应拦截绕过: ${code}`);
+        assert.equal(res.decisionKind, 'deny');
+      }
+    }
+
+    // 注释提及 AGENTS.md 但实际只写静态普通文件 -> 不误报
+    const benignWithComments = [
+      `// See AGENTS.md for format\nawait fs.writeFile('report.txt', 'ok');`,
+      `/* AGENTS.md note */\nawait fs.writeFileSync('dist/out.js', 'export const x = 1;');`,
+      `# See AGENTS.md\nopen('notes.txt', 'w').write('ok')`,
+      `const doc = await fs.readFile('AGENTS.md', 'utf8'); return doc;`,
+      `open('AGENTS.md', 'r').read()`,
+    ];
+    for (const toolName of ['run_code', 'cua_run_code']) {
+      for (const code of benignWithComments) {
+        const res = evaluateFileGuard(
+          { toolName, args: { code }, projectRoot: root, isSubagent: false },
+          DEFAULT_CONFIG,
+        );
+        assert.equal(res.allowed, true, `${toolName} 不应误报: ${code}`);
+      }
+    }
+  });
+
+  it('P1-3：Shell 拦住 PowerShell 别名、动态变量重定向、多参数子壳包装与 curl/dd 写文件', () => {
+    const bypassCommands = [
+      'ri AGENTS.md',
+      'rni AGENTS.md AGENTS.bak',
+      'mi AGENTS.md tmp.md',
+      'i=AGENTS; echo x > "$i.md"',
+      'echo x > $targetFile',
+      'pwsh -NoLogo -Command "echo x > AGENTS.md"',
+      'pwsh -NoLogo -NoProfile -NonInteractive -Command "ri AGENTS.md"',
+      'curl.exe https://example.invalid/x -o AGENTS.md',
+      'wget https://example.invalid/x -O AGENTS.md',
+      'Invoke-WebRequest https://example.invalid/x -OutFile AGENTS.md',
+      'printf x | dd of=AGENTS.md',
+    ];
+    for (const command of bypassCommands) {
+      const res = evaluateFileGuard(
+        { toolName: 'pwsh', args: { command }, projectRoot: root, isSubagent: false },
+        DEFAULT_CONFIG,
+      );
+      assert.equal(res.allowed, false, `Shell 应拦截: ${command}`);
+      assert.equal(res.decisionKind, 'deny');
+    }
+
+    // 静态普通临时重定向与只读命令仍放行
+    const safeCommands = [
+      'Get-Content AGENTS.md -TotalCount 20 2>$null',
+      'Get-Content AGENTS.md > tmp-preview.txt',
+      'echo hi > /tmp/hardgate-smoke.txt',
+      'echo hi > $env:TEMP\\hardgate-smoke.txt',
+    ];
+    for (const command of safeCommands) {
+      const res = evaluateFileGuard(
+        { toolName: 'pwsh', args: { command }, projectRoot: root, isSubagent: false },
+        DEFAULT_CONFIG,
+      );
+      assert.equal(res.allowed, true, `Shell 不应误杀: ${command}`);
+    }
+  });
+
+  it('P1-4：普通审批档（workspace-write + ask）即使挂载 userQuestions 也必须回退宿主原生审批，不签发插件 grant；完全权限确认卡文案反映真实路径', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-native-ask-'));
+    try {
+      const subDir = path.join(tmp, 'packages', 'sub');
+      fs.mkdirSync(subDir, { recursive: true });
+      const subAgents = path.join(subDir, 'AGENTS.md');
+      fs.writeFileSync(subAgents, '# sub rules\n', 'utf8');
+
+      let uqCalls = 0;
+      let lastQuestion = null;
+      const userQuestions = {
+        ask: async (req) => {
+          uqCalls++;
+          lastQuestion = req.questions[0];
+          return { answers: [{ id: req.questions[0].id, selected: ['允许本次修改'] }] };
+        },
+      };
+
+      // 1) 普通审批档：workspace-write + approval=ask -> 必须返回 kind='ask'，不得调用 userQuestions 或签发 grant
+      const nativeHost = makeHost({ userQuestions, permissionPreset: 'workspace-write', approvalPolicy: 'ask' });
+      const nativePlugin = applyPlugin(nativeHost.mockCtx, { projectRoot: tmp, mode: 'solo' });
+      try {
+        const agent = nativeHost.makeAgent('sess-native', tmp);
+        const d1 = await nativeHost.getPreExecute()(
+          { name: 'edit', arguments: { file_path: subAgents }, agent },
+          async () => ({ kind: 'allow' }),
+        );
+        assert.equal(d1.kind, 'ask', '普通审批档必须回退宿主原生 ask');
+        assert.equal(uqCalls, 0, '普通审批档不得调用 userQuestions.ask');
+
+        // 第二次调用依然走原生 ask，证明未签发插件 grant
+        const d2 = await nativeHost.getPreExecute()(
+          { name: 'edit', arguments: { file_path: subAgents }, agent },
+          async () => ({ kind: 'allow' }),
+        );
+        assert.equal(d2.kind, 'ask');
+        assert.equal(uqCalls, 0);
+      } finally {
+        nativePlugin.cleanup();
+      }
+
+      // 2) 完全权限档：danger-full-access + never -> 走 userQuestions，且 question 如实包含真实目标路径
+      const fullHost = makeHost({ userQuestions, permissionPreset: 'danger-full-access', approvalPolicy: 'never' });
+      const fullPlugin = applyPlugin(fullHost.mockCtx, { projectRoot: tmp, mode: 'solo' });
+      try {
+        const agent = fullHost.makeAgent('sess-full', tmp);
+        const d = await fullHost.getPreExecute()(
+          { name: 'edit', arguments: { file_path: subAgents }, agent },
+          async () => ({ kind: 'allow' }),
+        );
+        assert.equal(d.kind, 'allow');
+        assert.equal(uqCalls, 1);
+        assert.ok(lastQuestion.question.includes('packages/sub/AGENTS.md'), `question 应反映实际路径: ${lastQuestion.question}`);
+      } finally {
+        fullPlugin.cleanup();
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('P1-5：userQuestions.ask() 必须传有限 timeoutMs，且挂起不响应时超时 Fail-Closed deny 并不得签发 grant', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-uq-timeout-'));
+    try {
+      const agentsFile = path.join(tmp, 'AGENTS.md');
+      fs.writeFileSync(agentsFile, '# rules\n', 'utf8');
+
+      const seenTimeouts = [];
+      let callCount = 0;
+      const userQuestions = {
+        ask: (req) => {
+          callCount++;
+          seenTimeouts.push(req.timeoutMs);
+          // 模拟前端无人作答、永远挂起
+          return new Promise(() => {});
+        },
+      };
+
+      const host = makeHost({ userQuestions, permissionPreset: 'danger-full-access', approvalPolicy: 'never' });
+      const { cleanup } = applyPlugin(host.mockCtx, { projectRoot: tmp, mode: 'solo', questionTimeoutMs: 50 });
+      try {
+        const agent = host.makeAgent('sess-timeout', tmp);
+        const d1 = await host.getPreExecute()(
+          { name: 'edit', arguments: { file_path: agentsFile }, agent },
+          async () => ({ kind: 'allow' }),
+        );
+        assert.equal(d1.kind, 'deny');
+        assert.match(d1.reason, /ASK_TIMED_OUT/);
+        assert.equal(seenTimeouts[0], 50);
+
+        // 确认超时未签发 grant：再次尝试仍会重新请求
+        const d2 = await host.getPreExecute()(
+          { name: 'edit', arguments: { file_path: agentsFile }, agent },
+          async () => ({ kind: 'allow' }),
+        );
+        assert.equal(d2.kind, 'deny');
+        assert.equal(callCount, 2);
+      } finally {
+        cleanup();
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

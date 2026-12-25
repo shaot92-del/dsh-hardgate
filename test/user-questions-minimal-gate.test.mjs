@@ -240,9 +240,9 @@ describe('极简体感重构：仅 AGENTS.md 走 userQuestions.ask() + 发版本
 
         const releaseCommands = [
           'npm version patch --no-git-tag-version',
-          'npm pkg set scripts.test="node --test"',
+          'npm pkg set description="release ok"',
           'npm init -y',
-          'yarn pkg set scripts.test=true',
+          'yarn pkg set version=1.0.1',
           'pnpm version minor',
         ];
         for (const command of releaseCommands) {
@@ -252,12 +252,21 @@ describe('极简体感重构：仅 AGENTS.md 走 userQuestions.ask() + 发版本
           );
           assert.equal(d.kind, 'allow', `发版命令默认应放行: ${command}`);
 
-          // team 模式下 LR-01 也不再拦 npm version / pkg
+          // team 模式下 LR-01 也不再拦常规发版 version / init / 非 scripts 的 pkg 操作
           const lr = evaluateRoleAction(
             { role: 'lead', toolName: 'pwsh', args: { command } },
             { ...DEFAULT_CONFIG, mode: 'team' },
           );
           assert.equal(lr.allowed, true, `LR-01 不应误拦发版命令: ${command}`);
+        }
+
+        // team 模式下 LR-01 仍拦截改写 scripts.*，防篡改评分入口
+        for (const cmd of ['npm pkg set scripts.test="node --test"', 'yarn pkg set scripts.test=true']) {
+          const lr = evaluateRoleAction(
+            { role: 'lead', toolName: 'pwsh', args: { command: cmd } },
+            { ...DEFAULT_CONFIG, mode: 'team' },
+          );
+          assert.equal(lr.allowed, false, `LR-01 应拦截 scripts 改写: ${cmd}`);
         }
 
         assert.equal(askCount, 0, 'L0 操作不应触发任何确认弹窗');

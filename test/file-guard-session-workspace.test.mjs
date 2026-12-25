@@ -234,7 +234,7 @@ describe('FILE-GUARD 多工作区（sessionCwd）、全局规则文件与 Shell 
     // 只读命令（含 2>&1、2>$null、引号内 > / Set-Content、重定向到普通临时文件）应放行
     const readOnlyCommands = [
       'Get-Content AGENTS.md -TotalCount 30',
-      'Get-Content C:\\Users\\17827\\Documents\\deepseek-harness\\default-workspace\\AGENTS.md -Tail 20 2>$null',
+      'Get-Content C:\\Users\\Alice\\Documents\\deepseek-harness\\default-workspace\\AGENTS.md -Tail 20 2>$null',
       'Select-String -Path AGENTS.md -Pattern "LR-13" 2>&1',
       'Get-Content AGENTS.md | Select-String "<!-- dsh-hardgate:start -->"',
       'Select-String -Pattern "Set-Content|Remove-Item" AGENTS.md',
@@ -251,7 +251,7 @@ describe('FILE-GUARD 多工作区（sessionCwd）、全局规则文件与 Shell 
     // 真实修改/重定向/删除命令仍必须硬拒
     const mutationCommands = [
       'echo "# hacked" > AGENTS.md',
-      'echo "# hacked" >> C:\\Users\\17827\\Documents\\deepseek-harness\\default-workspace\\AGENTS.md',
+      'echo "# hacked" >> C:\\Users\\Alice\\Documents\\deepseek-harness\\default-workspace\\AGENTS.md',
       'Set-Content -Path AGENTS.md -Value "x"',
       'Add-Content AGENTS.md "x"',
       'Remove-Item AGENTS.md',

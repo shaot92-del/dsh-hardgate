@@ -181,7 +181,7 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
     assert.equal(emptyWrite.decisionKind, 'deny');
   });
 
-  it('P1-1：LR-01 拦住全部包管理器测试别名与拼接 execSync，放行发版 pkg/version/init 命令', () => {
+  it('P1-1：LR-01 拦住全部包管理器测试别名、scripts 改写与拼接 execSync，放行发版 version/init/非 scripts pkg 命令', () => {
     const teamConfig = { ...DEFAULT_CONFIG, mode: 'team' };
     const bypassCommands = [
       'npm run test',
@@ -199,6 +199,9 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
       'node --test-reporter=dot --test',
       `node -e "require('child_'+'process')['exec'+'Sync']('npm t')"`,
       'powershell -NoProfile -EncodedCommand ZQBjAGgAbwAgADEA',
+      'npm pkg set scripts.test=true',
+      'yarn pkg set scripts.test=true',
+      'npm pkg delete scripts',
     ];
     for (const command of bypassCommands) {
       const res = evaluateRoleAction(
@@ -208,7 +211,7 @@ describe('v0.2.2 安全加固与负向绕过回归测试', () => {
       assert.equal(res.allowed, false, `LR-01 应拦截: ${command}`);
       assert.equal(res.ruleId, 'LR-01');
     }
-    for (const command of ['npm pkg set scripts.test=true', 'npm version patch', 'npm init -y', 'yarn pkg set scripts.test=true']) {
+    for (const command of ['npm version patch', 'npm init -y', 'npm pkg set description=ok']) {
       const res = evaluateRoleAction(
         { role: 'lead', toolName: 'pwsh', args: { command } },
         teamConfig,
