@@ -310,13 +310,13 @@ describe('极简体感重构：仅 AGENTS.md 走 userQuestions.ask() + 发版本
           assert.equal(d.kind, 'deny', `run_code 绕过应硬拒: ${code}`);
         }
 
-        // 普通只读 / 业务 run_code -> 放行
+        // run_code 属任意代码执行通道，无条件 Fail-Closed 硬拒（不尝试放行所谓只读或业务代码）
         for (const code of [`const text = await fs.readFile('AGENTS.md', 'utf8'); return text;`, `await fs.writeFile('dist/out.js', 'ok')`]) {
           const d = await preExecute(
             { name: 'run_code', arguments: { code }, agent: lead },
             async () => ({ kind: 'allow' }),
           );
-          assert.equal(d.kind, 'allow', `正常 run_code 应放行: ${code}`);
+          assert.equal(d.kind, 'deny', `任意代码执行工具 run_code 应无条件 Fail-Closed 硬拒: ${code}`);
         }
 
         // 子代理改 AGENTS.md -> 硬拒不弹窗

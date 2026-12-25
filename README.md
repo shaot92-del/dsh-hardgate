@@ -12,8 +12,8 @@
 
 1. **不让 AI 改评分标准（规则自保护 + 人类一次性确认）**
    - 硬底线文件（`.git`、`cordis.patch.yml`、`.dsh/audit.jsonl`）：始终拦截，不弹窗。
-   - `AGENTS.md`（含子目录与用户级 `AGENTS.md`）：v0.3.0 默认唯一保留 L1 确认的规则文件。子代理、交互式终端（`terminal_send`）、Shell 危险或不可验证写入、`run_code` / `cua_run_code` 不可验证写入直接硬拒；主对话在普通审批档（如 `workspace-write` / `read-only` + `ask`）始终走宿主原生一次性审批且不签发插件令牌；仅在「完全权限 / 免审批」且宿主提供 `userQuestions` 时改走 2 选 1 确认卡（仅“允许本次修改 / 拒绝”，无“始终允许”，文案展示真实目标路径，默认超时 120 秒，可通过 `questionTimeoutMs` 配置）。批准后签发同会话、同文件 3 分钟放行令牌，写入后核销并记入 `.dsh/audit.jsonl`（体检标出 `HUMAN_OVERRIDE ×N`）；拒绝、空选、超时或通道异常一律 Fail-Closed 拦截，无 `userQuestions` 时回退宿主审批或拒绝，不静默放行。
-   - `package.json`、`.dsh-gates.json`、`.dsh-acceptance.json`、`docs/waivers.json` 与 `npm` / `yarn` / `pnpm` 的 `version` / `init` / 非 `scripts` 字段 `pkg` 等常规发版命令已移出默认拦截与弹窗清单（L0 放行），不再阻断发版；`team` 模式下主控改写 `scripts.*`（如 `npm pkg set scripts.test=...`）仍被 LR-01 拦截，且用户仍可在 `.dsh-gates.json` 的 `fileGuard` 中显式追加保护。
+   - `AGENTS.md`（含子目录与用户级 `AGENTS.md`）：v0.3.0 默认唯一保留 L1 确认的规则文件。子代理、交互式终端（`terminal_send`）、任意代码执行工具（`run_code` / `cua_run_code` 等，无条件 Fail-Closed 拦截）、Shell 危险或不可验证写入直接硬拒；主对话在普通审批档（如 `workspace-write` / `read-only` + `ask`）始终走宿主原生一次性审批且不签发插件令牌；仅在「完全权限 / 免审批」且宿主提供 `userQuestions` 时改走 2 选 1 确认卡（仅“允许本次修改 / 拒绝”，无“始终允许”，文案展示真实目标路径，默认超时 120 秒，可通过 `questionTimeoutMs` 配置）。批准后签发同会话、同文件 3 分钟放行令牌，写入后核销并记入 `.dsh/audit.jsonl`（体检标出 `HUMAN_OVERRIDE ×N`）；拒绝、空选、超时或通道异常一律 Fail-Closed 拦截，无 `userQuestions` 时回退宿主审批或拒绝，不静默放行。
+   - `package.json`、`.dsh-gates.json`、`.dsh-acceptance.json`、`docs/waivers.json` 与 `npm` / `yarn` / `pnpm` 的 `version` / `init` / 非 `scripts` 字段 `pkg` 等常规发版命令已移出默认拦截与弹窗清单（L0 放行），不再阻断发版；`team` 模式下主控改写 `scripts.*`（先归一化 `--prefix`/`--cwd`/`--dir`/`--workspace`/`-s`/`--silent` 等包管理器全局选项后再匹配）仍被 LR-01 拦截，且用户仍可在 `.dsh-gates.json` 的 `fileGuard` 中显式追加保护。
    - 外部绕过篡改：插件启动时记录 `projectRoot` 下生效受保护文件的 SHA-256 基线，运行中若被偷偷改动直接报 `TAMPER_DETECTED`（跨工作区/用户级规则文件不在启动快照范围内，但在通过审批写入时按真实绝对路径核销留痕）。
 2. **不让 AI 删测试“造假绿”（反假绿）**
    - 启动时锁定 `sessionBaseSha` 作为比对基准，防止 AI “先 `git commit` 洗白”。
@@ -27,7 +27,7 @@
 
 > **能力与边界说明**：本项目初衷是**把 `AGENTS.md` 里的软约定变成零依赖的硬门禁**（防忘规矩、防改评分标准、防删断言造假绿、防漏密钥），**不是操作系统级安全沙箱**，也不承诺在任意图灵完备 Shell 下绝对防住恶意对抗。高安全隔离场景请配合 OS 权限、容器或服务端 CI 门禁使用。内核零外部依赖且不 import `@deepseek-ai/*`，DSH 只是第一个接入宿主。
 
-> **审批会等人，也可能耗时（诚实使用提醒）**：本插件的规则自保护在普通审批档依赖宿主原生审批，而审批需要同步等待人工响应。如果会话处于会弹审批窗的权限档，而人暂时不在电脑前，或上班时无法点到审批按钮，对话会一直停在等待审批的状态——**我们实际使用时曾因此卡了十几个小时**；回到电脑前点一次「允许一次」或「拒绝」即可继续。子代理不能直接向人弹审批，遇到受保护的文件或规则时会被直接拒绝，或交回主对话向用户申请；任务被门禁拦住、等待复核或审批可能比预期更花时间，**我们也遇到过子代理因被门禁阻拦而跑了很久**。建议在有人能及时处理审批时操作受保护文件或规则。另外，若会话预设为「完全权限」，宿主不会弹原生的「允许一次 / 拒绝」审批窗：修改 `AGENTS.md` 会改走宿主 `userQuestions` 的 2 选 1 确认卡（需宿主提供该通道，默认超时 120 秒且可通过 `questionTimeoutMs` 调整；拒绝、空选、超时、通道不可用或异常均 Fail-Closed），批准后的 3 分钟令牌仅对同会话、同文件生效；普通审批档始终回退宿主原生审批而不签发插件令牌；硬底线文件、子代理、`terminal_send` 及 `run_code` / `cua_run_code` 不可验证写入仍直接拒绝，不会静默放行。
+> **审批会等人，也可能耗时（诚实使用提醒）**：本插件的规则自保护在普通审批档依赖宿主原生审批，而审批需要同步等待人工响应。如果会话处于会弹审批窗的权限档，而人暂时不在电脑前，或上班时无法点到审批按钮，对话会一直停在等待审批的状态——**我们实际使用时曾因此卡了十几个小时**；回到电脑前点一次「允许一次」或「拒绝」即可继续。子代理不能直接向人弹审批，遇到受保护的文件或规则时会被直接拒绝，或交回主对话向用户申请；任务被门禁拦住、等待复核或审批可能比预期更花时间，**我们也遇到过子代理因被门禁阻拦而跑了很久**。建议在有人能及时处理审批时操作受保护文件或规则。另外，若会话预设为「完全权限」，宿主不会弹原生的「允许一次 / 拒绝」审批窗：修改 `AGENTS.md` 会改走宿主 `userQuestions` 的 2 选 1 确认卡（需宿主提供该通道，默认超时 120 秒且可通过 `questionTimeoutMs` 调整；拒绝、空选、超时、通道不可用或异常均 Fail-Closed），批准后的 3 分钟令牌仅对同会话、同文件生效；普通审批档始终回退宿主原生审批而不签发插件令牌；硬底线文件、子代理、`terminal_send` 及 `run_code` / `cua_run_code` 等任意代码执行工具仍直接拒绝，不会静默放行。
 
 ## 快速开始
 
@@ -116,7 +116,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 ## 进阶与可选模块（默认低打扰）
 
 - **团队角色边界（LR-01）**：仅在 `mode: 'team'` 下生效，通过 `actx.tools.restrict` 隐藏继承的写入工具；DSH 0.3.0-rc.5 起 `restrict` 不会隐藏插件在 agent 自有作用域注册的工具（如作业板的 `sh_write` / `sh_run`），因此在同一作用域注册 `tools.guard` 做单调运行时拒绝，按 `exec.agent` 只拦截该受限会话的主控，子代理与其他会话放行。guard 注册失败时回滚 `restrict` 并报错，不进入半套 `team` 模式；`/hardgate solo` 与插件卸载会成对释放两者。`hardgate_status` 的 `runtimeGuardedSessions` / `restrictResidualVisibleTools` 会如实报告 guard 生效情况和 `restrict` 未隐藏的禁用工具。命令拆解采用引号感知分段作为最后兜底（`team` 模式下主控默认保留 `pwsh` 供只读检查，但不是操作系统级进程沙箱；如需彻底禁用终端，可把 `pwsh` 加入 `roles.lead.denyTools`）。
-- **跨工作区规则文件保护与 Fail-Closed 执行守卫**：结构化写工具（含 `str_replace_editor` 及未知高危写入工具名）除 `projectRoot` 外，还会按当前 DSH 会话工作区（`sessionCwd`）、子目录 `AGENTS.md` 及用户级 `~/.dsh/AGENTS.md` / `~/.agents/AGENTS.md` 归一化匹配（含符号链接/Junction 与大小写）；主对话批准后按真实绝对路径核销 `.dsh/audit.jsonl`。`terminal_send` 交互按键流无法按单次调用静态验证，直接按 Fail-Closed 拦截；`run_code` / `cua_run_code` 先做字符串感知去注释，对动态工具/成员调用、代码求值、子进程、写方法别名或非纯静态字面量写入目标一律 Fail-Closed 拦截，仅放行纯只读、纯计算或写向静态非受保护路径的调用（该层为应用层静态门禁，高安全隔离仍需 OS/容器沙箱）。
+- **跨工作区规则文件保护与 Fail-Closed 执行守卫**：结构化写工具（含 `str_replace_editor` 及未知高危写入工具名）除 `projectRoot` 外，还会按当前 DSH 会话工作区（`sessionCwd`）、子目录 `AGENTS.md` 及用户级 `~/.dsh/AGENTS.md` / `~/.agents/AGENTS.md` 归一化匹配（含符号链接/Junction 与大小写）；主对话批准后按真实绝对路径核销 `.dsh/audit.jsonl`。`terminal_send` 交互按键流以及 `run_code` / `cua_run_code`（含未知 `*_run_code` / `*_eval`）等任意代码执行通道无法在插件层静态证明安全，默认按 **Fail-Closed 直接拦截**（不再尝试靠正则放行所谓只读/纯计算/静态路径代码），需要读写请改用结构化工具（`read` / `edit` / `apply_patch`）；高安全隔离仍需 OS/容器沙箱。
 - **Shell 只读命令防误杀与危险写法拦截**：剥离外层子壳包装（含 `pwsh`/`powershell` 多参数形式）后按引号感知分段校验，覆盖 PowerShell 常见写/删别名（`ri`/`rni`/`mi`/`cpi`/`clc`/`si`/`ni`）与外部写文件命令（`curl -o`、`wget -O`、`iwr -OutFile`、`dd of=`）；动态变量重定向（除 `$env:TEMP`/`$TMPDIR`/`/tmp/` 外）按 Fail-Closed 拦截，同时继续忽略 `2>&1`、`2>$null`、引号内 `>` 与关键字及静态非受保护临时文件的只读命令。
 - **防泄密扫描（LR-05）**：扫描证据/日志/备份目录，高危凭据默认 `BLOCK`（输出自动打码），个人路径与内网 IP 默认 `WARN`。扫描因符号链接、超大文件、二进制、不可读文件/目录或特殊文件而跳过任何内容时（`skippedFiles > 0`），按 fail-closed 返回 `BLOCK` 并附 `reason` / `skipDetails`，不会静默 PASS；配置中的 `ignorePaths` 属于显式排除项，单独计入 `ignoredFiles`。
 - **汇报要素提醒（LR-04 / LR-08）**：默认降级为 `WARN` 提醒（仅在显式配置 `action: "block"` 时阻断）。
@@ -137,7 +137,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 
 ## 运行本仓库自测
 
-当前 `v0.3.0` 包含 **112 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试、Schema 默认与运行时代表性收紧规则校验、v0.2.0 旧配置形状受限迁移与 check-pack 实际 tag 核对行为、DSH 0.3.0-rc.5 own-scope 工具的 guard 兜底、回滚、按会话释放与状态诚实探测回归测试、跨工作区/全局 `AGENTS.md` 保护、Shell 只读防误杀与危险写法 Fail-Closed、普通审批档回退原生审批、完全权限确认卡与有限超时 Fail-Closed + 3 分钟放行令牌、L0 发版命令放行、`scripts.*` 保护以及 `terminal_send` / `run_code` / `cua_run_code` 回归测试）：
+当前 `v0.3.0` 包含 **113 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试、Schema 默认与运行时代表性收紧规则校验、v0.2.0 旧配置形状受限迁移与 check-pack 实际 tag 核对行为、DSH 0.3.0-rc.5 own-scope 工具的 guard 兜底、回滚、按会话释放与状态诚实探测回归测试、跨工作区/全局 `AGENTS.md` 保护、Shell 只读防误杀与危险写法 Fail-Closed、普通审批档回退原生审批、完全权限确认卡与有限超时 Fail-Closed + 3 分钟放行令牌、L0 发版命令放行、`scripts.*` 包管理器全局选项归一化保护，以及 `terminal_send` / `run_code` / `cua_run_code` 无条件 Fail-Closed 拦截回归测试）：
 
 ```bash
 npm test

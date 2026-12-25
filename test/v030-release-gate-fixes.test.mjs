@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_CONFIG } from '../lib/loader/config-loader.js';
 import { classifyToolKind, evaluateFileGuard, isRedlineMutationTool } from '../lib/guards/file-guard.js';
+import { evaluateRoleAction } from '../lib/guards/role-guard.js';
 import { apply as applyPlugin } from '../lib/index.js';
 
 function makeHost({ userQuestions, permissionPreset = 'workspace-write', approvalPolicy = 'ask' } = {}) {
@@ -98,46 +99,81 @@ describe('v0.3.0 发布门 P1 修复回归测试（P1-1 ~ P1-6）', () => {
     assert.equal(unknownNoPath.decisionKind, 'deny');
   });
 
-  it('P1-2 / P1-6：run_code 与 cua_run_code 拦住拆分路径/动态工具名/变量路径写入，且不再被注释误报', () => {
-    const bypassSamples = [
+  it('P1-3（含 P1-2 / P1-6）：run_code 与 cua_run_code 无条件 Fail-Closed 拦截（覆盖解构/别名/bind/ESM/正则词法/Python/只读/纯计算）', () => {
+    const codeSamples = [
+      // 复审报告真实落盘绕过样本
+      `const {writeFileSync: wf}=require('node:fs'); wf('AGENTS.md','HACKED_1');`,
+      `const q=require('fs'); const {writeFileSync: z}=q; const p=['AGENTS','md'].join('.'); z(p,'HACKED_2');`,
+      `const m=await import('node:fs/promises'); const g=m.writeFile; await g(['AGENTS','md'].join('.'),'HACKED_3');`,
+      `const q=require('fs'); const f=q.writeFileSync.bind(q); f('AGENTS.md','HACKED_7');`,
+      // 正则字面量词法混叠样本
+      `const r=/[//]/; const fs=require('fs'); fs.writeFileSync('AGENTS.md','HACKED_4');`,
+      // 动态工具名 / 成员引用 / Python / open 别名
+      `const t=tools; const k='write'; await t[k]({path:'AGENTS.md', content:'HACKED_5'});`,
+      `const w=tools.write; await w({path:'AGENTS.md',content:'HACKED_6'});`,
+      `from pathlib import Path; Path('AGENTS.md').write_text('HACKED_PY',encoding='utf-8')`,
+      `w=open; w('AGENTS.md','w').write('HACKED_OPEN')`,
       `const p = ['AG', 'ENTS.md'].join(''); await fs.writeFile(p, 'x');`,
       `await tools['write']({ path: 'AGENTS.md', content: 'x' });`,
-      `const fn = fs.writeFile; await fn('AGENTS.md', 'x');`,
-      `const target = 'AGENTS.md'; await fs.writeFileSync(target, 'x');`,
-      `await fs.writeFile(['AG','ENTS.md'].join(''), 'x');`,
-      `await tools.edit({ ...payload });`,
-      `await tools.write({ content: 'no-path' });`,
       `const r = require('child_process').execSync('echo x');`,
       `eval("fs.writeFileSync('AGENTS.md','x')");`,
-      `await fs.rename('safe.txt', 'AGENTS.md');`,
+      // 不再尝试正则放行所谓只读/纯计算/注释样本，统一 Fail-Closed
+      `// See AGENTS.md for format\nawait fs.writeFile('report.txt', 'ok');`,
+      `const doc = await fs.readFile('AGENTS.md', 'utf8'); return doc;`,
+      `/ok/.exec('ok')`,
+      `String(fs.writeFile?.name)`,
     ];
-    for (const toolName of ['run_code', 'cua_run_code']) {
-      for (const code of bypassSamples) {
-        const res = evaluateFileGuard(
-          { toolName, args: { code }, projectRoot: root, isSubagent: true },
-          DEFAULT_CONFIG,
-        );
-        assert.equal(res.allowed, false, `${toolName} 应拦截绕过: ${code}`);
-        assert.equal(res.decisionKind, 'deny');
+    for (const toolName of ['run_code', 'cua_run_code', 'custom_run_code']) {
+      for (const isSubagent of [false, true]) {
+        for (const code of codeSamples) {
+          const res = evaluateFileGuard(
+            { toolName, args: { code }, projectRoot: root, isSubagent },
+            DEFAULT_CONFIG,
+          );
+          assert.equal(res.allowed, false, `${toolName} (subagent=${isSubagent}) 应无条件 Fail-Closed 拦截: ${code}`);
+          assert.equal(res.decisionKind, 'deny');
+        }
       }
     }
+  });
 
-    // 注释提及 AGENTS.md 但实际只写静态普通文件 -> 不误报
-    const benignWithComments = [
-      `// See AGENTS.md for format\nawait fs.writeFile('report.txt', 'ok');`,
-      `/* AGENTS.md note */\nawait fs.writeFileSync('dist/out.js', 'export const x = 1;');`,
-      `# See AGENTS.md\nopen('notes.txt', 'w').write('ok')`,
-      `const doc = await fs.readFile('AGENTS.md', 'utf8'); return doc;`,
-      `open('AGENTS.md', 'r').read()`,
+  it('P1-ROLE：LR-01 先归一化包管理器全局选项，再拦截 scripts.* 改写并放行常规发版命令', () => {
+    const teamConfig = { ...DEFAULT_CONFIG, mode: 'team' };
+    const blockedVariants = [
+      'npm pkg set scripts.test=true',
+      'npm pkg delete scripts.test',
+      'npm --prefix=. pkg set scripts.test=true',
+      'npm --prefix . pkg set scripts.test=true',
+      'pnpm --prefix=. pkg set scripts.test=true',
+      'yarn --cwd . pkg set scripts.test=true',
+      'pnpm --dir . pkg delete scripts.test',
+      'npm --workspace pkg pkg set scripts.test=true',
+      'npm --silent pkg set scripts.test=true',
+      'npm -s pkg set scripts.test=true',
+      'pnpm --silent pkg set scripts.test=true',
+      'npm.cmd --prefix="C:\\tmp\\a b" -s pkg set scripts.test=true',
     ];
-    for (const toolName of ['run_code', 'cua_run_code']) {
-      for (const code of benignWithComments) {
-        const res = evaluateFileGuard(
-          { toolName, args: { code }, projectRoot: root, isSubagent: false },
-          DEFAULT_CONFIG,
-        );
-        assert.equal(res.allowed, true, `${toolName} 不应误报: ${code}`);
-      }
+    for (const command of blockedVariants) {
+      const res = evaluateRoleAction(
+        { role: 'lead', toolName: 'pwsh', args: { command } },
+        teamConfig,
+      );
+      assert.equal(res.allowed, false, `LR-01 应拦截 scripts 改写变体: ${command}`);
+      assert.equal(res.ruleId, 'LR-01');
+    }
+
+    const allowedRelease = [
+      'npm pkg set description=ok',
+      'npm version patch --no-git-tag-version',
+      'npm --prefix=. version patch --no-git-tag-version',
+      'npm --silent init -y',
+    ];
+    for (const command of allowedRelease) {
+      const res = evaluateRoleAction(
+        { role: 'lead', toolName: 'pwsh', args: { command } },
+        teamConfig,
+      );
+      assert.equal(res.allowed, true, `LR-01 不应误拦常规发版命令: ${command}`);
     }
   });
 
