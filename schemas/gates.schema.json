@@ -10,9 +10,18 @@
       "type": "string",
       "default": "1.0"
     },
+    "configVersion": {
+      "type": "integer",
+      "const": 2,
+      "default": 2,
+      "description": "内置安全基线版本标记；新版 init 写入 2。仅无该标记且形状符合 v0.2.0 旧默认时才由 loader 执行受限兼容迁移。"
+    },
     "mode": {
       "type": "string",
-      "enum": ["team", "solo"],
+      "enum": [
+        "team",
+        "solo"
+      ],
       "default": "solo"
     },
     "projectVersion": {
@@ -21,25 +30,145 @@
     },
     "roles": {
       "type": "object",
+      "properties": {
+        "lead": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "denyTools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [
+                "write",
+                "edit",
+                "apply_patch",
+                "sh_write",
+                "sh_run"
+              ],
+              "allOf": [
+                {
+                  "contains": {
+                    "const": "write"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "edit"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "apply_patch"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "sh_write"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "sh_run"
+                  }
+                }
+              ]
+            },
+            "allowTools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "denyCommands": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [
+                "npm test",
+                "npm run gate",
+                "npm run smoke",
+                "node --test",
+                "vitest",
+                "jest",
+                "pytest"
+              ],
+              "allOf": [
+                {
+                  "contains": {
+                    "const": "npm test"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "npm run gate"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "npm run smoke"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "node --test"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "vitest"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "jest"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "pytest"
+                  }
+                }
+              ]
+            },
+            "allowCommands": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "denyTools": {
             "type": "array",
-            "items": { "type": "string" }
+            "items": {
+              "type": "string"
+            }
           },
           "allowTools": {
             "type": "array",
-            "items": { "type": "string" }
+            "items": {
+              "type": "string"
+            }
           },
           "denyCommands": {
             "type": "array",
-            "items": { "type": "string" }
+            "items": {
+              "type": "string"
+            }
           },
           "allowCommands": {
             "type": "array",
-            "items": { "type": "string" }
+            "items": {
+              "type": "string"
+            }
           }
         }
       }
@@ -48,30 +177,113 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean", "default": true },
+        "enabled": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        },
         "scanDirs": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "release-evidence-*",
+            "logs",
+            "backups"
+          ],
+          "allOf": [
+            {
+              "contains": {
+                "const": "release-evidence-*"
+              }
+            },
+            {
+              "contains": {
+                "const": "logs"
+              }
+            },
+            {
+              "contains": {
+                "const": "backups"
+              }
+            }
+          ]
         },
         "ignorePaths": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            ".git",
+            "node_modules",
+            "test",
+            "schemas"
+          ]
         },
         "patterns": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "sk-[A-Za-z0-9_\\-]{20,}",
+            "nt_[A-Za-z0-9_\\-]{10,}",
+            "channelSecrets\\s*[:=]\\s*[\"'{\\[]",
+            "Authorization\\s*:\\s*Bearer\\s+[A-Za-z0-9._\\-]{12,}"
+          ],
+          "allOf": [
+            {
+              "contains": {
+                "const": "sk-[A-Za-z0-9_\\-]{20,}"
+              }
+            },
+            {
+              "contains": {
+                "const": "nt_[A-Za-z0-9_\\-]{10,}"
+              }
+            },
+            {
+              "contains": {
+                "const": "channelSecrets\\s*[:=]\\s*[\"'{\\[]"
+              }
+            },
+            {
+              "contains": {
+                "const": "Authorization\\s*:\\s*Bearer\\s+[A-Za-z0-9._\\-]{12,}"
+              }
+            }
+          ]
         },
-        "checkPrivateIp": { "type": "boolean", "default": true },
-        "checkPersonalPaths": { "type": "boolean", "default": true },
-        "maxFileBytes": { "type": "integer", "minimum": 1024, "default": 1048576 },
+        "checkPrivateIp": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        },
+        "checkPersonalPaths": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        },
+        "maxFileBytes": {
+          "type": "integer",
+          "minimum": 1048576,
+          "default": 1048576
+        },
         "action": {
           "type": "string",
-          "enum": ["block", "warn"],
+          "enum": [
+            "block"
+          ],
           "default": "block"
         },
         "nonCredentialAction": {
           "type": "string",
-          "enum": ["warn", "block"],
+          "enum": [
+            "warn",
+            "block"
+          ],
           "default": "warn"
         }
       }
@@ -80,31 +292,187 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean", "default": true },
+        "enabled": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        },
         "action": {
           "type": "string",
-          "enum": ["warn", "block"],
+          "enum": [
+            "warn",
+            "block"
+          ],
           "default": "warn"
         },
         "scanFiles": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          }
         },
-        "ignoreCodeBlocks": { "type": "boolean", "default": true },
+        "ignoreCodeBlocks": {
+          "type": "boolean",
+          "default": true
+        },
         "absoluteClaims": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "triggers": { "type": "array", "items": { "type": "string" } },
-            "requiredFields": { "type": "array", "items": { "type": "string" } }
+            "triggers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [
+                "全仓清零",
+                "零明文",
+                "全部通过",
+                "已彻底",
+                "无残留"
+              ],
+              "allOf": [
+                {
+                  "contains": {
+                    "const": "全仓清零"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "零明文"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "全部通过"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "已彻底"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "无残留"
+                  }
+                }
+              ]
+            },
+            "requiredFields": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [
+                "对象范围",
+                "文件数",
+                "规则版本",
+                "排除项",
+                "检查时间",
+                "证据路径"
+              ],
+              "allOf": [
+                {
+                  "contains": {
+                    "const": "对象范围"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "文件数"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "规则版本"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "排除项"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "检查时间"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "证据路径"
+                  }
+                }
+              ]
+            }
           }
         },
         "apologyCheck": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "triggers": { "type": "array", "items": { "type": "string" } },
-            "requiredFields": { "type": "array", "items": { "type": "string" } }
+            "triggers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [
+                "我的问题",
+                "管理失职",
+                "抱歉"
+              ],
+              "allOf": [
+                {
+                  "contains": {
+                    "const": "我的问题"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "管理失职"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "抱歉"
+                  }
+                }
+              ]
+            },
+            "requiredFields": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [
+                "错误动作与时间",
+                "影响范围",
+                "补上的硬门禁",
+                "验证结果"
+              ],
+              "allOf": [
+                {
+                  "contains": {
+                    "const": "错误动作与时间"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "影响范围"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "补上的硬门禁"
+                  }
+                },
+                {
+                  "contains": {
+                    "const": "验证结果"
+                  }
+                }
+              ]
+            }
           }
         }
       }
@@ -113,22 +481,73 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean", "default": true },
-        "ledgerPath": { "type": "string", "default": "docs/waivers.json" },
-        "requireLedgerFile": { "type": "boolean", "default": false },
-        "forbidSilentCarryOver": { "type": "boolean", "default": true }
+        "enabled": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        },
+        "ledgerPath": {
+          "type": "string",
+          "const": "docs/waivers.json",
+          "default": "docs/waivers.json"
+        },
+        "requireLedgerFile": {
+          "type": "boolean",
+          "default": false
+        },
+        "forbidSilentCarryOver": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        }
       }
     },
     "antiFakeGreen": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean", "default": true },
-        "forbidTestAssertionRemoval": { "type": "boolean", "default": true },
-        "treatSkipAsFail": { "type": "boolean", "default": true },
+        "enabled": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        },
+        "forbidTestAssertionRemoval": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        },
+        "treatSkipAsFail": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        },
         "testFilePatterns": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "\\.test\\.[cm]?[jt]sx?$",
+            "\\.spec\\.[cm]?[jt]sx?$",
+            "(^|/)test/"
+          ],
+          "allOf": [
+            {
+              "contains": {
+                "const": "\\.test\\.[cm]?[jt]sx?$"
+              }
+            },
+            {
+              "contains": {
+                "const": "\\.spec\\.[cm]?[jt]sx?$"
+              }
+            },
+            {
+              "contains": {
+                "const": "(^|/)test/"
+              }
+            }
+          ]
         }
       }
     },
@@ -136,23 +555,96 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean", "default": true },
+        "enabled": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        },
         "humanApproval": {
           "type": "string",
-          "enum": ["ask", "deny"],
+          "enum": [
+            "ask",
+            "deny"
+          ],
           "default": "ask"
         },
         "protectedPaths": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "AGENTS.md",
+            "cordis.patch.yml",
+            ".git",
+            ".dsh/audit.jsonl"
+          ],
+          "allOf": [
+            {
+              "contains": {
+                "const": "AGENTS.md"
+              }
+            },
+            {
+              "contains": {
+                "const": "cordis.patch.yml"
+              }
+            },
+            {
+              "contains": {
+                "const": ".git"
+              }
+            },
+            {
+              "contains": {
+                "const": ".dsh/audit.jsonl"
+              }
+            }
+          ]
         },
         "approvablePaths": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "AGENTS.md"
+          ],
+          "allOf": [
+            {
+              "contains": {
+                "const": "AGENTS.md"
+              }
+            }
+          ]
         },
         "immutablePaths": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "cordis.patch.yml",
+            ".git",
+            ".dsh/audit.jsonl"
+          ],
+          "allOf": [
+            {
+              "contains": {
+                "const": "cordis.patch.yml"
+              }
+            },
+            {
+              "contains": {
+                "const": ".git"
+              }
+            },
+            {
+              "contains": {
+                "const": ".dsh/audit.jsonl"
+              }
+            }
+          ]
         }
       }
     },
@@ -160,16 +652,57 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean", "default": true },
+        "enabled": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        },
         "files": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "AGENTS.md",
+            ".dsh-gates.json",
+            "docs/waivers.json"
+          ],
+          "allOf": [
+            {
+              "contains": {
+                "const": "AGENTS.md"
+              }
+            },
+            {
+              "contains": {
+                "const": ".dsh-gates.json"
+              }
+            },
+            {
+              "contains": {
+                "const": "docs/waivers.json"
+              }
+            }
+          ]
         },
-        "maxLines": { "type": "integer", "minimum": 1, "default": 300 },
-        "maxBytes": { "type": "integer", "minimum": 256, "default": 32768 },
+        "maxLines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300,
+          "default": 300
+        },
+        "maxBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32768,
+          "default": 32768
+        },
         "action": {
           "type": "string",
-          "enum": ["warn", "block"],
+          "enum": [
+            "warn",
+            "block"
+          ],
           "default": "warn"
         }
       }
@@ -178,26 +711,56 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean", "default": true },
-        "filePath": { "type": "string", "default": ".dsh-acceptance.json" },
+        "enabled": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        },
+        "filePath": {
+          "type": "string",
+          "const": ".dsh-acceptance.json",
+          "default": ".dsh-acceptance.json"
+        },
         "items": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["title", "type"],
+            "required": [
+              "title",
+              "type"
+            ],
             "properties": {
-              "id": { "type": "string" },
-              "title": { "type": "string" },
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
               "type": {
                 "type": "string",
-                "enum": ["file_exists", "file_contains", "file_not_contains", "manual"]
+                "enum": [
+                  "file_exists",
+                  "file_contains",
+                  "file_not_contains",
+                  "manual"
+                ]
               },
-              "path": { "type": "string" },
-              "pattern": { "type": "string" },
-              "isRegex": { "type": "boolean" },
-              "flags": { "type": "string" },
-              "allowMissing": { "type": "boolean" }
+              "path": {
+                "type": "string"
+              },
+              "pattern": {
+                "type": "string"
+              },
+              "isRegex": {
+                "type": "boolean"
+              },
+              "flags": {
+                "type": "string"
+              },
+              "allowMissing": {
+                "type": "boolean"
+              }
             }
           }
         }
@@ -207,10 +770,38 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean", "default": true },
+        "enabled": {
+          "type": "boolean",
+          "const": true,
+          "default": true
+        },
         "checklist": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "LR-02-UI-UX",
+            "LR-02-README-USER-LANG",
+            "LR-03-EXTERNAL-AUDIT"
+          ],
+          "allOf": [
+            {
+              "contains": {
+                "const": "LR-02-UI-UX"
+              }
+            },
+            {
+              "contains": {
+                "const": "LR-02-README-USER-LANG"
+              }
+            },
+            {
+              "contains": {
+                "const": "LR-03-EXTERNAL-AUDIT"
+              }
+            }
+          ]
         }
       }
     }
