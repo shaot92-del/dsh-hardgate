@@ -11,8 +11,16 @@ import { apply as applyPlugin } from '../lib/index.js';
 
 function makeHost({ userQuestions, permissionPreset = 'workspace-write', approvalPolicy = 'ask' } = {}) {
   let preExecute = null;
+  const tools = new Map();
   const mockCtx = {
-    tools: { register: () => () => {} },
+    tools: {
+      register: (def) => {
+        if (def && def.name) tools.set(def.name, def);
+        return () => {
+          if (def && def.name) tools.delete(def.name);
+        };
+      },
+    },
     get: (name) => (name === 'userQuestions' ? userQuestions : undefined),
     on: (event, fn) => {
       if (event === 'tools/pre-execute') preExecute = fn;
@@ -41,7 +49,7 @@ function makeHost({ userQuestions, permissionPreset = 'workspace-write', approva
     };
   };
 
-  return { mockCtx, getPreExecute: () => preExecute, makeAgent };
+  return { mockCtx, getPreExecute: () => preExecute, getTool: (name) => tools.get(name), makeAgent };
 }
 
 describe('v0.3.0 发布门 P1 修复回归测试（P1-1 ~ P1-6）', () => {
@@ -579,6 +587,75 @@ describe('v0.3.0 发布门 P1 修复回归测试（P1-1 ~ P1-6）', () => {
       } catch {
         /* best effort */
       }
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('HG-DEF-01 补充：外部临时 worktree 审批写入留痕后删除该目录，不得误报 tamperDetected / BLOCK', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-ext-cleanup-'));
+    const projectRoot = path.join(base, 'plugin-root');
+    const extDir = path.join(base, 'ext-wt');
+    fs.mkdirSync(projectRoot, { recursive: true });
+    fs.mkdirSync(extDir, { recursive: true });
+    const rootAgents = path.join(projectRoot, 'AGENTS.md');
+    const extAgents = path.join(extDir, 'AGENTS.md');
+    fs.writeFileSync(rootAgents, '# root rules\n', 'utf8');
+    fs.writeFileSync(extAgents, '# ext rules v1\n', 'utf8');
+    execFileSync('git', ['init'], { cwd: projectRoot, stdio: 'pipe' });
+    execFileSync('git', ['add', 'AGENTS.md'], { cwd: projectRoot, stdio: 'pipe' });
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'init'],
+      { cwd: projectRoot, stdio: 'pipe' },
+    );
+
+    const userQuestions = {
+      ask: async (req) => ({ answers: [{ id: req.questions[0].id, selected: ['允许本次修改'] }] }),
+    };
+
+    const host = makeHost({ userQuestions, permissionPreset: 'danger-full-access', approvalPolicy: 'never' });
+    const { cleanup } = applyPlugin(host.mockCtx, { projectRoot, mode: 'solo' });
+    try {
+      const agent = host.makeAgent('sess-ext-cleanup', projectRoot);
+      const d = await host.getPreExecute()(
+        { name: 'write', arguments: { file_path: extAgents, content: '# ext rules v2\n' }, agent },
+        async () => {
+          fs.writeFileSync(extAgents, '# ext rules v2\n', 'utf8');
+          return { kind: 'allow' };
+        },
+      );
+      assert.equal(d.kind, 'allow');
+
+      // 触发核销并检查 audit.jsonl 已记录真实外部路径
+      const statusBeforeDelete = await host.getTool('hardgate_status').execute({});
+      assert.equal(statusBeforeDelete.tamperDetected, false);
+      const auditPath = path.join(projectRoot, '.dsh', 'audit.jsonl');
+      assert.ok(fs.existsSync(auditPath), 'audit.jsonl 应已创建');
+      const auditLines = fs.readFileSync(auditPath, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l));
+      assert.equal(auditLines.length, 1);
+      assert.equal(auditLines[0].event, 'HUMAN_OVERRIDE');
+      assert.equal(auditLines[0].file, extAgents.replace(/\\/g, '/'));
+
+      // 删除整个外部临时目录：不得污染 projectRoot 的 protectedBaseline 而误报 TAMPER_DETECTED
+      fs.rmSync(extDir, { recursive: true, force: true });
+      const statusAfterDelete = await host.getTool('hardgate_status').execute({});
+      assert.equal(statusAfterDelete.tamperDetected, false, '删除外部临时 worktree 后不得误报 tamperDetected');
+      assert.deepEqual(statusAfterDelete.tamperFindings, []);
+
+      const verifyAfterDelete = await host.getTool('hardgate_verify').execute({});
+      assert.notEqual(verifyAfterDelete.verdict, 'BLOCK', `清理外部目录后 hardgate_verify 不应 BLOCK: ${JSON.stringify(verifyAfterDelete.blockingReasons)}`);
+      assert.equal(
+        verifyAfterDelete.checks.fileIntegrity.findings.some((f) => f.code === 'TAMPER_DETECTED'),
+        false,
+      );
+
+      // 确认 projectRoot 自身规则文件被外部篡改时仍正常报 tamperDetected=true
+      fs.writeFileSync(rootAgents, '# root tampered\n', 'utf8');
+      const statusTampered = await host.getTool('hardgate_status').execute({});
+      assert.equal(statusTampered.tamperDetected, true, 'projectRoot 内 AGENTS.md 篡改仍必须检出');
+      assert.ok(statusTampered.tamperFindings.some((f) => f.file === 'AGENTS.md'));
+    } finally {
+      cleanup();
       fs.rmSync(base, { recursive: true, force: true });
     }
   });

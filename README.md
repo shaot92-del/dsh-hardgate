@@ -14,7 +14,7 @@
    - 硬底线文件（`.git`、`cordis.patch.yml`、`.dsh/audit.jsonl`）：始终拦截，不弹窗。
    - `AGENTS.md`（含 `AGENTS.local.md`、子目录、用户级与任意外部仓库 / Git worktree 路径下的规则文件）：v0.3.0 默认唯一保留 L1 确认的规则文件。子代理、交互式终端（`terminal_send`）、已识别的代码执行工具（`run_code`、`cua_run_code` 及 `*_run_code` / `*_eval` 命名族，无条件 Fail-Closed 拦截）直接硬拒；Shell 通道提供应用层 Best-Effort 护栏（拦住常见写/删别名、`ren`、跨管道删改、组合短选项、`.NET` I/O 写入、动态调用运算符、`$env:TEMP` 穿越/重赋值及多层子壳包装等常规/顺手绕过，但不承诺在图灵完备 Shell 中绝对防住恶意混淆对抗）；主对话在普通审批档（如 `workspace-write` / `read-only` + `ask`）始终走宿主原生一次性审批且不签发插件令牌；仅在「完全权限 / 免审批」且宿主提供 `userQuestions` 时改走 2 选 1 确认卡（仅“允许本次修改 / 拒绝”，无“始终允许”，文案展示真实目标路径，默认超时 120 秒，可通过 `questionTimeoutMs` 配置）。批准后签发同会话、同文件 3 分钟放行令牌，写入后核销并记入 `.dsh/audit.jsonl`（体检标出 `HUMAN_OVERRIDE ×N`）；拒绝、空选、超时、取消或通道异常一律 Fail-Closed 拦截，无 `userQuestions` 时回退宿主审批或拒绝，不静默放行。
    - `package.json`、`.dsh-gates.json`、`.dsh-acceptance.json`、`docs/waivers.json` 与 `npm` / `yarn` / `pnpm` 的 `version` / `init` / 非 `scripts` 字段 `pkg` 等常规发版命令已移出默认拦截与弹窗清单（L0 放行），不再阻断发版；`team` 模式下主控改写 `scripts.*`（对 `npm`/`pnpm`/`yarn` 结构化识别 `set`/`delete` 目标 `scripts`，覆盖未知全局选项、`.cmd`/`.exe`/`.ps1` 后缀、PowerShell `&` / 引号 / 变量、`cmd /d /s /c` 与 `Set-Alias` 等写法）仍被 LR-01 拦截，且用户仍可在 `.dsh-gates.json` 的 `fileGuard` 中显式追加保护。
-   - 外部绕过篡改：插件启动时记录 `projectRoot` 下生效受保护文件的 SHA-256 基线，运行中若被偷偷改动直接报 `TAMPER_DETECTED`（跨工作区/用户级规则文件不在启动快照范围内，但在通过审批写入时按真实绝对路径核销留痕）。
+   - 外部绕过篡改：插件启动时记录 `projectRoot` 下生效受保护文件的 SHA-256 基线，运行中若被偷偷改动直接报 `TAMPER_DETECTED`（跨工作区/外部 worktree/用户级规则文件不写入 `projectRoot` 启动基线以免清理临时 worktree 后误报，但在通过审批写入时仍按真实绝对路径核销 `.dsh/audit.jsonl` 留痕）。
 2. **不让 AI 删测试“造假绿”（反假绿）**
    - 启动时锁定 `sessionBaseSha` 作为比对基准，防止 AI “先 `git commit` 洗白”。
    - 检查测试文件是否净删断言、注释断言、或新增 `.skip` / `.only` / `xit` / `it.todo` 等跳过标记（支持中文文件名、`--no-renames` 与未跟踪测试文件）。
@@ -137,7 +137,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 
 ## 运行本仓库自测
 
-当前 `v0.3.0` 包含 **115 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试、Schema 默认与运行时代表性收紧规则校验、v0.2.0 旧配置形状受限迁移与 check-pack 实际 tag 核对行为、DSH 0.3.0-rc.5 own-scope 工具的 guard 兜底、回滚、按会话释放与状态诚实探测回归测试、跨工作区/外部 Git worktree/全局 `AGENTS.md` 保护、Shell 只读防误杀与危险写法 Fail-Closed（含 `ren`、跨管道删改、组合短选项）、普通审批档回退原生审批、完全权限确认卡与有限超时/提前取消 Fail-Closed + 3 分钟放行令牌、L0 发版命令放行、`scripts.*` 结构化防改写保护，以及 `terminal_send` / 已识别代码执行工具无条件 Fail-Closed 拦截回归测试）：
+当前 `v0.3.0` 包含 **116 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试、Schema 默认与运行时代表性收紧规则校验、v0.2.0 旧配置形状受限迁移与 check-pack 实际 tag 核对行为、DSH 0.3.0-rc.5 own-scope 工具的 guard 兜底、回滚、按会话释放与状态诚实探测回归测试、跨工作区/外部 Git worktree/全局 `AGENTS.md` 保护（含清理外部临时 worktree 不误报 `TAMPER_DETECTED`）、Shell 只读防误杀与危险写法 Fail-Closed（含 `ren`、跨管道删改、组合短选项）、普通审批档回退原生审批、完全权限确认卡与有限超时/提前取消 Fail-Closed + 3 分钟放行令牌、L0 发版命令放行、`scripts.*` 结构化防改写保护，以及 `terminal_send` / 已识别代码执行工具无条件 Fail-Closed 拦截回归测试）：
 
 ```bash
 npm test
