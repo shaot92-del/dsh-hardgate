@@ -137,7 +137,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 
 ## 运行本仓库自测
 
-当前 `v0.3.0` 包含 **116 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试、Schema 默认与运行时代表性收紧规则校验、v0.2.0 旧配置形状受限迁移与 check-pack 实际 tag 核对行为、DSH 0.3.0-rc.5 own-scope 工具的 guard 兜底、回滚、按会话释放与状态诚实探测回归测试、跨工作区/外部 Git worktree/全局 `AGENTS.md` 保护（含清理外部临时 worktree 不误报 `TAMPER_DETECTED`）、Shell 只读防误杀与危险写法 Fail-Closed（含 `ren`、跨管道删改、组合短选项）、普通审批档回退原生审批、完全权限确认卡与有限超时/提前取消 Fail-Closed + 3 分钟放行令牌、L0 发版命令放行、`scripts.*` 结构化防改写保护，以及 `terminal_send` / 已识别代码执行工具无条件 Fail-Closed 拦截回归测试）：
+当前 `v0.3.1` 包含 **116 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试、Schema 默认与运行时代表性收紧规则校验、v0.2.0 旧配置形状受限迁移与 check-pack 实际 tag 核对行为、DSH 0.3.0-rc.5 own-scope 工具的 guard 兜底、回滚、按会话释放与状态诚实探测回归测试、跨工作区/外部 Git worktree/全局 `AGENTS.md` 保护（含清理外部临时 worktree 不误报 `TAMPER_DETECTED`）、Shell 只读防误杀与危险写法 Fail-Closed（含 `ren`、跨管道删改、组合短选项）、普通审批档回退原生审批、完全权限确认卡与有限超时/提前取消 Fail-Closed + 3 分钟放行令牌、L0 发版命令放行、`scripts.*` 结构化防改写保护，以及 `terminal_send` / 已识别代码执行工具无条件 Fail-Closed 拦截回归测试）：
 
 ```bash
 npm test
