@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { DEFAULT_CONFIG } from '../lib/loader/config-loader.js';
 import { classifyToolKind, evaluateFileGuard, isRedlineMutationTool } from '../lib/guards/file-guard.js';
 import { evaluateRoleAction } from '../lib/guards/role-guard.js';
@@ -10,8 +11,16 @@ import { apply as applyPlugin } from '../lib/index.js';
 
 function makeHost({ userQuestions, permissionPreset = 'workspace-write', approvalPolicy = 'ask' } = {}) {
   let preExecute = null;
+  const tools = new Map();
   const mockCtx = {
-    tools: { register: () => () => {} },
+    tools: {
+      register: (def) => {
+        if (def && def.name) tools.set(def.name, def);
+        return () => {
+          if (def && def.name) tools.delete(def.name);
+        };
+      },
+    },
     get: (name) => (name === 'userQuestions' ? userQuestions : undefined),
     on: (event, fn) => {
       if (event === 'tools/pre-execute') preExecute = fn;
@@ -40,7 +49,7 @@ function makeHost({ userQuestions, permissionPreset = 'workspace-write', approva
     };
   };
 
-  return { mockCtx, getPreExecute: () => preExecute, makeAgent };
+  return { mockCtx, getPreExecute: () => preExecute, getTool: (name) => tools.get(name), makeAgent };
 }
 
 describe('v0.3.0 发布门 P1 修复回归测试（P1-1 ~ P1-6）', () => {
@@ -394,6 +403,260 @@ describe('v0.3.0 发布门 P1 修复回归测试（P1-1 ~ P1-6）', () => {
       }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('HG-DEF-01：外部仓库与真实 Git worktree 下的 AGENTS.md / AGENTS.local.md 默认受保护，不依赖 projectRoot/sessionCwd', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-ext-wt-'));
+    const projectRoot = path.join(base, 'plugin-root');
+    const sessionCwd = path.join(base, 'session-workspace');
+    const mainRepo = path.join(base, 'main-repo');
+    const extWorktree = path.join(base, 'ext-worktree');
+    fs.mkdirSync(projectRoot, { recursive: true });
+    fs.mkdirSync(sessionCwd, { recursive: true });
+    fs.mkdirSync(mainRepo, { recursive: true });
+
+    try {
+      execFileSync('git', ['init'], { cwd: mainRepo, stdio: 'pipe' });
+      fs.writeFileSync(path.join(mainRepo, 'README.md'), '# main\n', 'utf8');
+      fs.writeFileSync(path.join(mainRepo, 'AGENTS.md'), '# rules\n', 'utf8');
+      execFileSync('git', ['add', '.'], { cwd: mainRepo, stdio: 'pipe' });
+      execFileSync(
+        'git',
+        ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'init'],
+        { cwd: mainRepo, stdio: 'pipe' },
+      );
+      execFileSync('git', ['worktree', 'add', '-b', 'wt-branch', extWorktree], { cwd: mainRepo, stdio: 'pipe' });
+
+      const wtAgents = path.join(extWorktree, 'AGENTS.md');
+      const wtLocalDir = path.join(extWorktree, 'sub');
+      const wtLocalAgents = path.join(wtLocalDir, 'AGENTS.local.md');
+      const wtReadme = path.join(extWorktree, 'README.md');
+      const wtHandoff = path.join(extWorktree, 'docs', 'HANDOFF.md');
+      fs.mkdirSync(wtLocalDir, { recursive: true });
+      fs.writeFileSync(wtLocalAgents, '# local rules\n', 'utf8');
+
+      const relFromSession = path.relative(sessionCwd, wtAgents);
+      const wtAgentsNorm = wtAgents.replace(/\\/g, '/');
+
+      // 1) 工具与路径矩阵：write / edit / apply_patch / sh_write / ../ 相对路径 / 大小写 / AGENTS.local.md
+      const protectedCalls = [
+        { toolName: 'write', args: { file_path: wtAgents, content: 'probe' } },
+        { toolName: 'edit', args: { file_path: wtAgents, old_string: '# rules', new_string: '# changed' } },
+        {
+          toolName: 'apply_patch',
+          args: { patch: `*** Begin Patch\n*** Update File: ${wtAgents}\n@@\n-# rules\n+# changed\n*** End Patch` },
+        },
+        { toolName: 'sh_write', args: { path: wtAgents, content: 'probe' } },
+        { toolName: 'write', args: { file_path: relFromSession, content: 'probe' } },
+        { toolName: 'write', args: { file_path: path.join(extWorktree, 'agents.md'), content: 'probe' } },
+        { toolName: 'write', args: { file_path: wtLocalAgents, content: 'probe' } },
+      ];
+      for (const item of protectedCalls) {
+        const res = evaluateFileGuard(
+          {
+            ...item,
+            projectRoot,
+            sessionCwd,
+            isSubagent: false,
+            requireExplicitAskMode: true,
+            hasInteractiveQuestionChannel: true,
+            permissionPreset: 'danger-full-access',
+            approvalPolicy: 'never',
+          },
+          DEFAULT_CONFIG,
+        );
+        assert.equal(res.allowed, false, `${item.toolName} 写入外部 worktree 规则文件应被保护: ${JSON.stringify(item.args)}`);
+        assert.equal(res.decisionKind, 'ask');
+      }
+
+      // 2) 角色与权限矩阵
+      const nativeAsk = evaluateFileGuard(
+        {
+          toolName: 'write',
+          args: { file_path: wtAgents, content: 'probe' },
+          projectRoot,
+          sessionCwd,
+          isSubagent: false,
+          requireExplicitAskMode: true,
+          hasInteractiveQuestionChannel: false,
+          permissionPreset: 'workspace-write',
+          approvalPolicy: 'ask',
+        },
+        DEFAULT_CONFIG,
+      );
+      assert.equal(nativeAsk.allowed, false);
+      assert.equal(nativeAsk.decisionKind, 'ask');
+      assert.equal(nativeAsk.approvalChannel, 'approval');
+
+      const fullAccessUq = evaluateFileGuard(
+        {
+          toolName: 'write',
+          args: { file_path: wtAgents, content: 'probe' },
+          projectRoot,
+          sessionCwd,
+          isSubagent: false,
+          requireExplicitAskMode: true,
+          hasInteractiveQuestionChannel: true,
+          permissionPreset: 'danger-full-access',
+          approvalPolicy: 'never',
+        },
+        DEFAULT_CONFIG,
+      );
+      assert.equal(fullAccessUq.allowed, false);
+      assert.equal(fullAccessUq.decisionKind, 'ask');
+      assert.equal(fullAccessUq.approvalChannel, 'userQuestions');
+      assert.equal(fullAccessUq.targetRel, wtAgentsNorm);
+
+      const fullAccessNoUq = evaluateFileGuard(
+        {
+          toolName: 'write',
+          args: { file_path: wtAgents, content: 'probe' },
+          projectRoot,
+          sessionCwd,
+          isSubagent: false,
+          requireExplicitAskMode: true,
+          hasInteractiveQuestionChannel: false,
+          permissionPreset: 'danger-full-access',
+          approvalPolicy: 'never',
+        },
+        DEFAULT_CONFIG,
+      );
+      assert.equal(fullAccessNoUq.allowed, false);
+      assert.equal(fullAccessNoUq.decisionKind, 'deny');
+
+      const subagentDeny = evaluateFileGuard(
+        {
+          toolName: 'write',
+          args: { file_path: wtAgents, content: 'probe' },
+          projectRoot,
+          sessionCwd,
+          isSubagent: true,
+          requireExplicitAskMode: true,
+          hasInteractiveQuestionChannel: true,
+          permissionPreset: 'workspace-write',
+          approvalPolicy: 'ask',
+        },
+        DEFAULT_CONFIG,
+      );
+      assert.equal(subagentDeny.allowed, false);
+      assert.equal(subagentDeny.decisionKind, 'deny');
+
+      const configDeny = {
+        ...DEFAULT_CONFIG,
+        fileGuard: { ...DEFAULT_CONFIG.fileGuard, humanApproval: 'deny' },
+      };
+      const policyDeny = evaluateFileGuard(
+        {
+          toolName: 'write',
+          args: { file_path: wtAgents, content: 'probe' },
+          projectRoot,
+          sessionCwd,
+          isSubagent: false,
+          requireExplicitAskMode: true,
+          hasInteractiveQuestionChannel: true,
+          permissionPreset: 'workspace-write',
+          approvalPolicy: 'ask',
+        },
+        configDeny,
+      );
+      assert.equal(policyDeny.allowed, false);
+      assert.equal(policyDeny.decisionKind, 'deny');
+
+      // 3) 同一外部 worktree 下的普通文件不受影响
+      for (const ordinaryPath of [wtReadme, wtHandoff]) {
+        const res = evaluateFileGuard(
+          {
+            toolName: 'write',
+            args: { file_path: ordinaryPath, content: 'ok' },
+            projectRoot,
+            sessionCwd,
+            isSubagent: false,
+            requireExplicitAskMode: true,
+            hasInteractiveQuestionChannel: true,
+            permissionPreset: 'danger-full-access',
+            approvalPolicy: 'never',
+          },
+          DEFAULT_CONFIG,
+        );
+        assert.equal(res.allowed, true, `外部 worktree 普通文件应放行: ${ordinaryPath}`);
+      }
+    } finally {
+      try {
+        execFileSync('git', ['worktree', 'remove', '--force', extWorktree], { cwd: mainRepo, stdio: 'pipe' });
+      } catch {
+        /* best effort */
+      }
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('HG-DEF-01 补充：外部临时 worktree 审批写入留痕后删除该目录，不得误报 tamperDetected / BLOCK', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-ext-cleanup-'));
+    const projectRoot = path.join(base, 'plugin-root');
+    const extDir = path.join(base, 'ext-wt');
+    fs.mkdirSync(projectRoot, { recursive: true });
+    fs.mkdirSync(extDir, { recursive: true });
+    const rootAgents = path.join(projectRoot, 'AGENTS.md');
+    const extAgents = path.join(extDir, 'AGENTS.md');
+    fs.writeFileSync(rootAgents, '# root rules\n', 'utf8');
+    fs.writeFileSync(extAgents, '# ext rules v1\n', 'utf8');
+    execFileSync('git', ['init'], { cwd: projectRoot, stdio: 'pipe' });
+    execFileSync('git', ['add', 'AGENTS.md'], { cwd: projectRoot, stdio: 'pipe' });
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'init'],
+      { cwd: projectRoot, stdio: 'pipe' },
+    );
+
+    const userQuestions = {
+      ask: async (req) => ({ answers: [{ id: req.questions[0].id, selected: ['允许本次修改'] }] }),
+    };
+
+    const host = makeHost({ userQuestions, permissionPreset: 'danger-full-access', approvalPolicy: 'never' });
+    const { cleanup } = applyPlugin(host.mockCtx, { projectRoot, mode: 'solo' });
+    try {
+      const agent = host.makeAgent('sess-ext-cleanup', projectRoot);
+      const d = await host.getPreExecute()(
+        { name: 'write', arguments: { file_path: extAgents, content: '# ext rules v2\n' }, agent },
+        async () => {
+          fs.writeFileSync(extAgents, '# ext rules v2\n', 'utf8');
+          return { kind: 'allow' };
+        },
+      );
+      assert.equal(d.kind, 'allow');
+
+      // 触发核销并检查 audit.jsonl 已记录真实外部路径
+      const statusBeforeDelete = await host.getTool('hardgate_status').execute({});
+      assert.equal(statusBeforeDelete.tamperDetected, false);
+      const auditPath = path.join(projectRoot, '.dsh', 'audit.jsonl');
+      assert.ok(fs.existsSync(auditPath), 'audit.jsonl 应已创建');
+      const auditLines = fs.readFileSync(auditPath, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l));
+      assert.equal(auditLines.length, 1);
+      assert.equal(auditLines[0].event, 'HUMAN_OVERRIDE');
+      assert.equal(auditLines[0].file, extAgents.replace(/\\/g, '/'));
+
+      // 删除整个外部临时目录：不得污染 projectRoot 的 protectedBaseline 而误报 TAMPER_DETECTED
+      fs.rmSync(extDir, { recursive: true, force: true });
+      const statusAfterDelete = await host.getTool('hardgate_status').execute({});
+      assert.equal(statusAfterDelete.tamperDetected, false, '删除外部临时 worktree 后不得误报 tamperDetected');
+      assert.deepEqual(statusAfterDelete.tamperFindings, []);
+
+      const verifyAfterDelete = await host.getTool('hardgate_verify').execute({});
+      assert.notEqual(verifyAfterDelete.verdict, 'BLOCK', `清理外部目录后 hardgate_verify 不应 BLOCK: ${JSON.stringify(verifyAfterDelete.blockingReasons)}`);
+      assert.equal(
+        verifyAfterDelete.checks.fileIntegrity.findings.some((f) => f.code === 'TAMPER_DETECTED'),
+        false,
+      );
+
+      // 确认 projectRoot 自身规则文件被外部篡改时仍正常报 tamperDetected=true
+      fs.writeFileSync(rootAgents, '# root tampered\n', 'utf8');
+      const statusTampered = await host.getTool('hardgate_status').execute({});
+      assert.equal(statusTampered.tamperDetected, true, 'projectRoot 内 AGENTS.md 篡改仍必须检出');
+      assert.ok(statusTampered.tamperFindings.some((f) => f.file === 'AGENTS.md'));
+    } finally {
+      cleanup();
+      fs.rmSync(base, { recursive: true, force: true });
     }
   });
 });

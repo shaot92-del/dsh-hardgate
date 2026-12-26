@@ -1,3 +1,8 @@
+## [0.3.1] - 2026-12-27
+
+- **修复 `AGENTS.md` / `AGENTS.local.md` 跨外部仓库与 Git worktree 漏保护（HG-DEF-01）**：结构化写工具（`write` / `edit` / `apply_patch` / `sh_write` 等）除 `projectRoot`、当前 DSH 会话工作区（`sessionCwd`）、子目录 `AGENTS.md` 及用户级 `~/.dsh/AGENTS.md` / `~/.agents/AGENTS.md` 外，对任意磁盘路径 / 外部仓库 / Git worktree 下的 `AGENTS.md` 与 `AGENTS.local.md` 做归一化兜底保护（含符号链接/Junction、`../` 穿越与大小写）；主对话在普通审批档触发原生一次性审批、在完全权限档走 `userQuestions` 确认卡，并按真实绝对路径核销 `.dsh/audit.jsonl` 的 `HUMAN_OVERRIDE`，`never` / 子代理 / immutable 路径仍硬拒。
+- **修复外部已批准规则文件误入 `projectRoot` 启动基线**：仅 `projectRoot` 内受保护文件的批准写入会启动/更新 `protectedBaseline`，外部仓库与临时 Git worktree 的规则文件不写入 `projectRoot` 启动基线；清理外部临时 worktree 后不再误报 `TAMPER_DETECTED`，审批写入仍按真实绝对路径核销 `.dsh/audit.jsonl` 留痕。
+
 ## [0.3.0] - 2026-12-25
 
 - 极简体感重构（面向普通用户 + 完全权限模式兼容）：
