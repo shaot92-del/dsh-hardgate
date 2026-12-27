@@ -1,3 +1,9 @@
+## [Unreleased]
+
+- **DSH `0.4.0-rc.1` 预防性兼容补丁**：
+  - `code_exec` 工具分类与 `UNKNOWN_CODE_EXEC_TOOL_RE` 新增 `scoped_repl`、`repl`、`execute_code`（及 `*_scoped_repl` / `*_repl` / `*_execute_code` 命名族），对 DSH 0.4.0 统一后的 PTC `scoped-repl` 模式执行通道无条件按 Fail-Closed 拦截。
+  - 新增 `test/dsh-040-compat.test.mjs` 回归测试，覆盖上述新工具名无条件拦截及 Cordis 0.4.0 严格契约（`ctx.on`/`once` 拒绝布尔第三参数、服务键名不含点号分隔符）。
+
 ## [0.3.1] - 2026-12-27
 
 - **修复 `AGENTS.md` / `AGENTS.local.md` 跨外部仓库与 Git worktree 漏保护（HG-DEF-01）**：结构化写工具（`write` / `edit` / `apply_patch` / `sh_write` 等）除 `projectRoot`、当前 DSH 会话工作区（`sessionCwd`）、子目录 `AGENTS.md` 及用户级 `~/.dsh/AGENTS.md` / `~/.agents/AGENTS.md` 外，对任意磁盘路径 / 外部仓库 / Git worktree 下的 `AGENTS.md` 与 `AGENTS.local.md` 做归一化兜底保护（含符号链接/Junction、`../` 穿越与大小写）；主对话在普通审批档触发原生一次性审批、在完全权限档走 `userQuestions` 确认卡，并按真实绝对路径核销 `.dsh/audit.jsonl` 的 `HUMAN_OVERRIDE`，`never` / 子代理 / immutable 路径仍硬拒。
