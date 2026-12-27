@@ -113,6 +113,18 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
   - `/hardgate status`：查看当前对话模式、全局默认模式与 `sessionBaseSha`。
   - `/hardgate solo`：仅恢复**当前对话**为 `solo` 模式，反假绿、规则自保护与原生审批弹窗依然生效。
 
+#### 已知限制与设计边界：单会话 `solo` / `team` 切换暂不做重启持久化
+
+**状态：Known Limitation / Deferred（已知限制，暂不阻塞发版）；后续发布复审不再将其列为待修 Bug。**
+
+- **行为说明**：通过输入框按钮或 `/hardgate team` 切换的 `team` 监工模式，仅保存在当前会话内存中。重启 DSH 后，所有会话（含重新打开的历史对话）会恢复为默认 `solo` 模式；核心安全防线（`AGENTS.md` 规则自保护、L1 审批弹窗、L2 硬底线拦截、反假绿与密钥扫描）不受影响，始终默认开启。
+- **暂不推进原因**：在坚持零运行时依赖、不触碰宿主 `profiles/desktop`、不破坏既有 `.dsh-gates.json` 配置的前提下，可靠实现单会话跨重启持久化需要同时引入本地状态文件、Windows 原子写重试、防符号链接与自保护规则、`agent.id` 与 `session.id` 对齐及前端启动期重试，新增的维护成本与安全审计面明显大于收益；同时，依赖子智能体能力自动切换模式存在误伤正常 `solo` 用户的风险。因此当前版本**明确列为已知限制，暂不推进持久化改造**。
+- **推荐用法**：
+  - **临时监工**：重启回到老对话后，点击输入框旁的 `🛡️ 铁走廊: solo` 按钮或输入 `/hardgate team` 即可重新锁定。
+  - **跨重启长期开启 `team`**：在对应项目根目录的 `.dsh-gates.json` 中显式配置 `"mode": "team"`，跨重启生效且按项目隔离。
+- **后续重评条件**：待 DSH 0.4.0+ 稳定并提供官方原生会话级元数据存储接口后，再评估低成本接入。
+- **发布门记录**：详见 [发布门验收记录](docs/release-gate-acceptance.md)。
+
 ## 进阶与可选模块（默认低打扰）
 
 - **团队角色边界（LR-01）**：仅在 `mode: 'team'` 下生效，通过 `actx.tools.restrict` 隐藏继承的写入工具；DSH 0.3.0-rc.5 起 `restrict` 不会隐藏插件在 agent 自有作用域注册的工具（如作业板的 `sh_write` / `sh_run`），因此在同一作用域注册 `tools.guard` 做单调运行时拒绝，按 `exec.agent` 只拦截该受限会话的主控，子代理与其他会话放行。guard 注册失败时回滚 `restrict` 并报错，不进入半套 `team` 模式；`/hardgate solo` 与插件卸载会成对释放两者。`hardgate_status` 的 `runtimeGuardedSessions` / `restrictResidualVisibleTools` 会如实报告 guard 生效情况和 `restrict` 未隐藏的禁用工具。命令拆解采用引号感知分段作为最后兜底（`team` 模式下主控默认保留 `pwsh` 供只读检查，但不是操作系统级进程沙箱；如需彻底禁用终端，可把 `pwsh` 加入 `roles.lead.denyTools`）。
