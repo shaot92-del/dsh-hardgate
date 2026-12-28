@@ -1,0 +1,107 @@
+name: github-packages-publish
+
+# Mirror each published npmjs release to GitHub Packages under @shaot92-del.
+# The source tarball is fetched from npmjs unchanged, then only package.json
+# "name" is rewritten; code and assets are not rebuilt.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Published npmjs version to mirror (e.g. 0.3.1; empty = latest)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: "github-packages-publish-${{ github.event.release.tag_name || inputs.version || github.run_id }}"
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Set up Node.js and GitHub Packages auth
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          registry-url: https://npm.pkg.github.com
+          scope: '@shaot92-del'
+
+      - name: Resolve published version
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          SOURCE_PACKAGE: 'dsh-hardgate'
+        run: |
+          set -euo pipefail
+          RAW="${INPUT_VERSION:-}"
+          if [ -z "$RAW" ] && [ "$EVENT_NAME" = "release" ]; then
+            RAW="${RELEASE_TAG:-}"
+          fi
+          RAW="${RAW#v}"
+          if [ -z "$RAW" ]; then
+            RAW="$(npm view "$SOURCE_PACKAGE" version --registry=https://registry.npmjs.org/)"
+          fi
+          if ! [[ "$RAW" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid version resolved: $RAW" >&2
+            exit 1
+          fi
+          echo "version=${RAW}" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether this version is already mirrored
+        id: check
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          MIRROR_PACKAGE: '@shaot92-del/dsh-hardgate'
+        run: |
+          set -euo pipefail
+          if npm view "${MIRROR_PACKAGE}@${VERSION}" version --registry=https://npm.pkg.github.com/ >/dev/null 2>&1; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::${MIRROR_PACKAGE}@${VERSION} already exists on GitHub Packages; nothing to do."
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Repack published npmjs tarball under the GitHub Packages scope
+        if: steps.check.outputs.already != 'true'
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          SOURCE_PACKAGE: 'dsh-hardgate'
+          MIRROR_PACKAGE: '@shaot92-del/dsh-hardgate'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/github-packages-mirror"
+          rm -rf "$work"
+          mkdir -p "$work"
+          cd "$work"
+          npm pack "${SOURCE_PACKAGE}@${VERSION}" --registry=https://registry.npmjs.org/ --ignore-scripts
+          tar -xzf ./*.tgz
+          cd package
+          actual="$(node -p "require('./package.json').name")"
+          if [ "$actual" != "$SOURCE_PACKAGE" ]; then
+            echo "Unexpected source package name: $actual" >&2
+            exit 1
+          fi
+          npm pkg set "name=${MIRROR_PACKAGE}"
+          echo "Repacked ${SOURCE_PACKAGE}@${VERSION} as ${MIRROR_PACKAGE}"
+
+      - name: Publish mirror to GitHub Packages
+        if: steps.check.outputs.already != 'true'
+        working-directory: ${{ runner.temp }}/github-packages-mirror/package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          MIRROR_PACKAGE: '@shaot92-del/dsh-hardgate'
+        run: |
+          set -euo pipefail
+          npm publish --registry=https://npm.pkg.github.com/ --ignore-scripts
+          echo "Published ${MIRROR_PACKAGE}@${VERSION} to GitHub Packages"
