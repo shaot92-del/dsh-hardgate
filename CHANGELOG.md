@@ -2,7 +2,7 @@
 
 - **可选受保护契约清单与 `.dsh-gates.json` 条件自保护（`v0.3.2` 规划项改动一）**：
   - `.dsh-gates.json` 与 `schemas/gates.schema.json` 新增顶层可选数组 `protectedContracts` 与 `protectedExclude`（默认 `[]`，零配置行为与 `v0.3.1` 完全一致）；仅支持仓库相对精确路径或以 `/` 结尾的简单目录前缀，统一规范化 `\` / `./` 并拒绝 `..`、绝对路径及通配符/正则；`protectedExclude` 不得豁免 `AGENTS.md` / `AGENTS.local.md` / 硬底线或启用后的 `.dsh-gates.json`。
-  - 项目配置非空 `protectedContracts` 时自动将 `.dsh-gates.json` 纳入 L1 一次性审批与篡改快照；结构化写工具与 Shell 通道同步识别契约与排除子路径（如保护 `.arch/` 同时放行 `.arch/.evolve/`）；`userQuestions` 确认卡动态展示目标类别（`受保护契约` / `门禁配置文件` / `规矩文件`）。
+  - 项目配置非空 `protectedContracts` 时自动将 `.dsh-gates.json` 纳入 L1 一次性审批与篡改快照；结构化写工具（主通道，含跨路径/符号链接归一化）与 Shell 应用层护栏（Best-Effort，非 OS 沙箱；支持相对/绝对路径、`..` 折叠、`sessionCwd`/简单 `cd`、引号含空格、bash 转义、`\\?\` 前缀与常见环境变量前缀）均识别契约与排除子路径（如保护 `.arch/` 同时放行 `.arch/.evolve/`）；`userQuestions` 确认卡动态展示目标类别（`受保护契约` / `门禁配置文件` / `规矩文件`）。
 - **验收报告客观“变更版图（Change Footprint）”摘要（`v0.3.2` 规划项改动二）**：
   - `runGateVerify` 新增 `changeFootprint` 纯事实采集（兼容 `baseRef`、已暂存/未暂存与未跟踪文件，非 git 仓优雅跳过、零误报不触发阻断/告警），按业务/源码（含顶层目录）、测试、配置与依赖、规则与契约四类归类；`formatPlainReportMarkdown` 在报告顶部（`【逐项体检】` 前）输出紧凑的 4 行 `【变更版图】` 摘要。
 - **DSH `0.4.0-rc.1` 预防性兼容补丁**：

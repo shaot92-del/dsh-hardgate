@@ -356,4 +356,105 @@ describe('v0.3.2 可选受保护契约清单 + 变更版图摘要', () => {
       fs.rmSync(nonGit, { recursive: true, force: true });
     }
   });
+
+  it('P1-1 / P1-2 回归：Shell 通道覆盖相对路径折叠、sessionCwd/cd 切换、带空格引号、混合引号、bash 转义、\\\\?\\ 前缀与环境变量路径', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-p1-contracts-'));
+    const spaceBase = fs.mkdtempSync(path.join(os.tmpdir(), 'hardgate-space-'));
+    const spaceRepo = path.join(spaceBase, 'demo repo');
+    try {
+      for (const root of [tmp, spaceRepo]) {
+        fs.mkdirSync(path.join(root, '.arch', '.evolve'), { recursive: true });
+        fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+        fs.writeFileSync(path.join(root, '.arch', 'domain.mmd'), 'graph TD\n', 'utf8');
+        fs.writeFileSync(path.join(root, '.arch', '.evolve', 'draft.mmd'), 'graph TD\n', 'utf8');
+        fs.writeFileSync(path.join(root, 'docs', 'API_CONTRACT.md'), '# api\n', 'utf8');
+      }
+
+      const cfg = {
+        protectedContracts: ['.arch/', 'docs/API_CONTRACT.md'],
+        protectedExclude: ['.arch/.evolve/'],
+        fileGuard: { humanApproval: 'ask' },
+      };
+
+      // 1) .. 折叠相对路径与 sessionCwd
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: 'Set-Content -Path docs/../.arch/domain.mmd -Value x' }, projectRoot: tmp }, cfg).decisionKind,
+        'deny',
+      );
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: 'echo x > docs/../.arch/.evolve/draft.mmd' }, projectRoot: tmp }, cfg).allowed,
+        true,
+      );
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: 'Set-Content -Path domain.mmd -Value x' }, projectRoot: tmp, sessionCwd: path.join(tmp, '.arch') }, cfg).decisionKind,
+        'deny',
+      );
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: 'Set-Content -Path draft.mmd -Value x' }, projectRoot: tmp, sessionCwd: path.join(tmp, '.arch', '.evolve') }, cfg).allowed,
+        true,
+      );
+
+      // 2) 同命令 cd / Set-Location 切换目录
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: 'cd .arch; Set-Content -Path domain.mmd -Value x' }, projectRoot: tmp }, cfg).decisionKind,
+        'deny',
+      );
+      assert.equal(
+        evaluateFileGuard({ toolName: 'bash', args: { command: 'cd .arch && echo x > domain.mmd' }, projectRoot: tmp }, cfg).decisionKind,
+        'deny',
+      );
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: 'Set-Location .arch/.evolve; Set-Content -Path draft.mmd -Value x' }, projectRoot: tmp }, cfg).allowed,
+        true,
+      );
+
+      // 3) 含空格目录：双引号、混合引号、bash \ 转义空格与 excluded 放行
+      const spaceRepoPosix = spaceRepo.replace(/\\/g, '/');
+      const spaceBasePosix = spaceBase.replace(/\\/g, '/');
+      const spaceRepoEscaped = spaceRepoPosix.replace(/ /g, '\\ ');
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: `echo x > "${spaceRepoPosix}/.arch/domain.mmd"` }, projectRoot: spaceRepo }, cfg).decisionKind,
+        'deny',
+      );
+      assert.equal(
+        evaluateFileGuard({ toolName: 'bash', args: { command: `echo x > "${spaceBasePosix}/demo "'repo/.arch/domain.mmd'` }, projectRoot: spaceRepo }, cfg).decisionKind,
+        'deny',
+      );
+      assert.equal(
+        evaluateFileGuard({ toolName: 'bash', args: { command: `echo x > ${spaceRepoEscaped}/.arch/domain.mmd` }, projectRoot: spaceRepo }, cfg).decisionKind,
+        'deny',
+      );
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: `echo x > "${spaceRepoPosix}/.arch/.evolve/draft.mmd"` }, projectRoot: spaceRepo }, cfg).allowed,
+        true,
+      );
+
+      // 4) Windows \\?\ 扩展路径前缀
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: `Set-Content -Path "\\\\?\\${tmp}\\.arch\\domain.mmd" -Value x` }, projectRoot: tmp }, cfg).decisionKind,
+        'deny',
+      );
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: `Set-Content -Path "\\\\?\\${tmp}\\.arch\\.evolve\\draft.mmd" -Value x` }, projectRoot: tmp }, cfg).allowed,
+        true,
+      );
+
+      // 5) 常见环境变量前缀（如 $env:REPO/...）
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: 'Set-Content -Path "$env:REPO/docs/API_CONTRACT.md" -Value x' }, projectRoot: tmp }, cfg).decisionKind,
+        'deny',
+      );
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: 'Set-Content -Path "$env:REPO/.arch/domain.mmd" -Value x' }, projectRoot: tmp }, cfg).decisionKind,
+        'deny',
+      );
+      assert.equal(
+        evaluateFileGuard({ toolName: 'pwsh', args: { command: 'Set-Content -Path "$env:REPO/.arch/.evolve/draft.mmd" -Value x' }, projectRoot: tmp }, cfg).allowed,
+        true,
+      );
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(spaceBase, { recursive: true, force: true });
+    }
+  });
 });
