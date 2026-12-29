@@ -14,6 +14,7 @@
    - 硬底线文件（`.git`、`cordis.patch.yml`、`.dsh/audit.jsonl`）：始终拦截，不弹窗。
    - `AGENTS.md`（含 `AGENTS.local.md`、子目录、用户级与任意外部仓库 / Git worktree 路径下的规则文件）：v0.3.0 默认唯一保留 L1 确认的规则文件。子代理、交互式终端（`terminal_send`）、已识别的代码执行工具（`run_code`、`cua_run_code`、`scoped_repl`、`repl`、`execute_code` 及 `*_run_code` / `*_eval` / `*_repl` 命名族，无条件 Fail-Closed 拦截）直接硬拒；Shell 通道提供应用层 Best-Effort 护栏（拦住常见写/删别名、`ren`、跨管道删改、组合短选项、`.NET` I/O 写入、动态调用运算符、`$env:TEMP` 穿越/重赋值及多层子壳包装等常规/顺手绕过，但不承诺在图灵完备 Shell 中绝对防住恶意混淆对抗）；主对话在普通审批档（如 `workspace-write` / `read-only` + `ask`）始终走宿主原生一次性审批且不签发插件令牌；仅在「完全权限 / 免审批」且宿主提供 `userQuestions` 时改走 2 选 1 确认卡（仅“允许本次修改 / 拒绝”，无“始终允许”，文案展示真实目标路径，默认超时 120 秒，可通过 `questionTimeoutMs` 配置）。批准后签发同会话、同文件 3 分钟放行令牌，写入后核销并记入 `.dsh/audit.jsonl`（体检标出 `HUMAN_OVERRIDE ×N`）；拒绝、空选、超时、取消或通道异常一律 Fail-Closed 拦截，无 `userQuestions` 时回退宿主审批或拒绝，不静默放行。
    - `package.json`、`.dsh-gates.json`、`.dsh-acceptance.json`、`docs/waivers.json` 与 `npm` / `yarn` / `pnpm` 的 `version` / `init` / 非 `scripts` 字段 `pkg` 等常规发版命令已移出默认拦截与弹窗清单（L0 放行），不再阻断发版；`team` 模式下主控改写 `scripts.*`（对 `npm`/`pnpm`/`yarn` 结构化识别 `set`/`delete` 目标 `scripts`，覆盖未知全局选项、`.cmd`/`.exe`/`.ps1` 后缀、PowerShell `&` / 引号 / 变量、`cmd /d /s /c` 与 `Set-Alias` 等写法）仍被 LR-01 拦截，且用户仍可在 `.dsh-gates.json` 的 `fileGuard` 中显式追加保护。
+   - **可选受保护契约清单（`protectedContracts` / `protectedExclude`）**：默认均为空数组，零配置行为与 `v0.3.1` 100% 一致。需要额外保护低频核心契约（如 `arch-model` 正式架构图 `.arch/`、`docs/API_CONTRACT.md`）时，可在 `.dsh-gates.json` 顶层配置（仅支持仓库相对精确路径或以 `/` 结尾的简单目录前缀，不支持通配符/正则/`..`/绝对路径），并用 `protectedExclude` 放行高频沙盘子目录（如 `.arch/.evolve/`，不得豁免 `AGENTS.md` / `AGENTS.local.md` / 硬底线 / 启用后的 `.dsh-gates.json`）。配置非空 `protectedContracts` 时自动将 `.dsh-gates.json` 纳入 L1 确认与篡改快照，防止 AI 先删清单再改契约。**提醒：只应放入低频核心契约，切勿放入高频草稿或工作笔记，以免引发弹窗疲劳。**
    - 外部绕过篡改：插件启动时记录 `projectRoot` 下生效受保护文件的 SHA-256 基线，运行中若被偷偷改动直接报 `TAMPER_DETECTED`（跨工作区/外部 worktree/用户级规则文件不写入 `projectRoot` 启动基线以免清理临时 worktree 后误报，但在通过审批写入时仍按真实绝对路径核销 `.dsh/audit.jsonl` 留痕）。
 2. **不让 AI 删测试“造假绿”（反假绿）**
    - 启动时锁定 `sessionBaseSha` 作为比对基准，防止 AI “先 `git commit` 洗白”。
@@ -21,8 +22,8 @@
    - 非 git 仓或基准引用无效时直接判 `BLOCK`，绝不静默放行。
 3. **你可以自己定“什么才算真做完”（自定义验收契约）**
    - 在项目根目录放一份 `.dsh-acceptance.json`（或在 `.dsh-gates.json` 的 `acceptance.items` 中配置），支持 `file_exists`、`file_contains`、`file_not_contains`（0-Token 机械核对，含路径越界拦截）和 `manual`（人工 / 独立第三方核对清单）。
-4. **给你看懂的大白话体检单 + 现成返工指令**
-   - `hardgate_verify` 和 CLI `verify --plain` 直接输出红绿灯结论（`✅ 通过` / `⚠️ 有提醒` / `🛑 已拦下`）和逐项人话体检卡；被拦下时自动生成一段**可直接复制发给干活 AI 的返工指令**。
+4. **给你看懂的大白话体检单 + 客观变更版图 + 现成返工指令**
+   - `hardgate_verify` 和 CLI `verify --plain` 在报告顶部输出基于 `git diff`（兼容 `baseRef` 与未跟踪文件，非 git 仓优雅跳过）的 4 行客观**变更版图摘要**（业务/源码、测试、配置与依赖、规则与契约，纯事实统计、不猜测不拦截），紧接着给出红绿灯结论（`✅ 通过` / `⚠️ 有提醒` / `🛑 已拦下`）和逐项人话体检卡；被拦下时自动生成一段**可直接复制发给干活 AI 的返工指令**。
    - 机械门禁过关后，可用 `review-prompt --plain` 一键生成独立第三方盲审提示词（自动带上你的 `manual` 人工核对清单）。
 
 > **能力与边界说明**：本项目初衷是**把 `AGENTS.md` 里的软约定变成零依赖的硬门禁**（防忘规矩、防改评分标准、防删断言造假绿、防漏密钥），**不是操作系统级安全沙箱**，也不承诺在任意图灵完备 Shell 下绝对防住恶意对抗。高安全隔离场景请配合 OS 权限、容器或服务端 CI 门禁使用。内核零外部依赖且不 import `@deepseek-ai/*`，DSH 只是第一个接入宿主。
@@ -83,6 +84,17 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 }
 ```
 
+**可选：与 `arch-model` 等协同保护核心契约（`.dsh-gates.json` 示例）**
+
+```json
+{
+  "protectedContracts": [".arch/"],
+  "protectedExclude": [".arch/.evolve/"]
+}
+```
+
+配置后，`.arch/.evolve/` 沙盘推演保持 L0 零打扰，正式 `.arch/` 契约图与 `.dsh-gates.json` 自动纳入 L1 一次性确认（弹窗明确标出“受保护契约”或“门禁配置文件”）。
+
 ### 2. 作为 DSH 插件安装（`0.3.0-rc.4+`，v0.3.0 已兼容 rc.5）
 
 本包提供标准 `cordis.patch.yml`（含 `inject: ['tools']`）与 `package.json` 的 `dsh.bundle.patch` 声明：
@@ -137,7 +149,7 @@ npx dsh-hardgate check-diff --root /path/to/your-repo
 
 ## 运行本仓库自测
 
-当前 `v0.3.1` 包含 **118 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试、Schema 默认与运行时代表性收紧规则校验、v0.2.0 旧配置形状受限迁移与 check-pack 实际 tag 核对行为、DSH 0.3.0-rc.5 own-scope 工具的 guard 兜底、回滚、按会话释放与状态诚实探测回归测试、跨工作区/外部 Git worktree/全局 `AGENTS.md` 保护（含清理外部临时 worktree 不误报 `TAMPER_DETECTED`）、Shell 只读防误杀与危险写法 Fail-Closed（含 `ren`、跨管道删改、组合短选项）、普通审批档回退原生审批、完全权限确认卡与有限超时/提前取消 Fail-Closed + 3 分钟放行令牌、L0 发版命令放行、`scripts.*` 结构化防改写保护、`terminal_send` / 已识别代码执行工具无条件 Fail-Closed 拦截，以及 DSH `0.4.0-rc.1` 预防性兼容回归测试（`scoped_repl`/`repl`/`execute_code` 拦截与 Cordis 0.4.0 严格 `EventOptions` / 服务键契约））：
+当前 `v0.3.1`（`feat/dsh-040-compat` 开发中）包含 **123 项自动化测试**（涵盖核心门禁规则、Cordis 4.2 双子 fiber 注入/卸载、`/api/hardgate/session-mode` 路由安全校验、前端按钮模拟渲染冒烟、自定义验收契约与 `--plain` CLI 端到端测试、`doctor` / `acceptance init` / `check-pack` / `init --ci`、CI 防篡改与聚合 required check，以及 `v0.2.2`/`v0.2.3` 权限预设硬阻断、哈希链与消除误报回归测试、LR-05 skip fail-closed、`scanDirs` 回落行为夹具与配置只能收紧回归测试、Schema 默认与运行时代表性收紧规则校验、v0.2.0 旧配置形状受限迁移与 check-pack 实际 tag 核对行为、DSH 0.3.0-rc.5 own-scope 工具的 guard 兜底、回滚、按会话释放与状态诚实探测回归测试、跨工作区/外部 Git worktree/全局 `AGENTS.md` 保护（含清理外部临时 worktree 不误报 `TAMPER_DETECTED`）、Shell 只读防误杀与危险写法 Fail-Closed（含 `ren`、跨管道删改、组合短选项）、普通审批档回退原生审批、完全权限确认卡与有限超时/提前取消 Fail-Closed + 3 分钟放行令牌、L0 发版命令放行、`scripts.*` 结构化防改写保护、`terminal_send` / 已识别代码执行工具无条件 Fail-Closed 拦截、DSH `0.4.0-rc.1` 预防性兼容回归测试（`scoped_repl`/`repl`/`execute_code` 拦截与 Cordis 0.4.0 严格 `EventOptions` / 服务键契约），以及 `protectedContracts`/`protectedExclude` 可选契约保护、`.dsh-gates.json` 条件自保护与变更版图客观摘要回归测试）：
 
 ```bash
 npm test

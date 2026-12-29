@@ -28,6 +28,22 @@
       "type": "string",
       "description": "当前项目版本号（用于 LR-06 检查豁免是否跨版本静默继承，留空则尝试读取 package.json）"
     },
+    "protectedContracts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "可选：需纳入 L1 一次性审批的低频核心契约路径（仅支持仓库相对精确文件路径或以 / 结尾的简单目录前缀，如 \".arch/\"、\"docs/API_CONTRACT.md\"）。非空时自动保护 \".dsh-gates.json\"。"
+    },
+    "protectedExclude": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "可选：从 protectedContracts 中显式放行的子路径（如 \".arch/.evolve/\"），不得豁免 AGENTS.md、AGENTS.local.md、硬底线文件或启用后的 .dsh-gates.json。"
+    },
     "roles": {
       "type": "object",
       "properties": {
