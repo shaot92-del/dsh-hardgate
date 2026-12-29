@@ -1,4 +1,4 @@
-## [Unreleased]
+## [0.3.2] - 2026-12-29
 
 - **可选受保护契约清单与 `.dsh-gates.json` 条件自保护（`v0.3.2` 规划项改动一）**：
   - `.dsh-gates.json` 与 `schemas/gates.schema.json` 新增顶层可选数组 `protectedContracts` 与 `protectedExclude`（默认 `[]`，零配置行为与 `v0.3.1` 完全一致）；仅支持仓库相对精确路径或以 `/` 结尾的简单目录前缀，统一规范化 `\` / `./` 并拒绝 `..`、绝对路径及通配符/正则；`protectedExclude` 不得豁免 `AGENTS.md` / `AGENTS.local.md` / 硬底线或启用后的 `.dsh-gates.json`。
