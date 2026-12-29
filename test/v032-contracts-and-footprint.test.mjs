@@ -142,34 +142,47 @@ describe('v0.3.2 可选受保护契约清单 + 变更版图摘要', () => {
       );
       assert.equal(excludedDraft.allowed, true);
 
-      // Shell 通道：正式契约与 .dsh-gates.json 硬拒，排除沙盘目录放行
+      // Shell 通道：正式契约与 .dsh-gates.json 硬拒（含相对与绝对路径），排除沙盘目录放行
+      const absContractWin = path.join(tmp, '.arch', 'domain.mmd');
+      const absContractPosix = absContractWin.replace(/\\/g, '/');
+      const absExcludedWin = path.join(tmp, '.arch', '.evolve', 'draft.mmd');
+      const absExcludedPosix = absExcludedWin.replace(/\\/g, '/');
+
       const shellBlocked = [
-        'echo x > .arch/domain.mmd',
-        'echo x > .arch\\domain.mmd',
-        'Set-Content -Path docs/API_CONTRACT.md -Value x',
-        'Get-Item .arch/domain.mmd | Remove-Item -Force',
-        'echo {} > .dsh-gates.json',
+        { toolName: 'pwsh', command: 'echo x > .arch/domain.mmd' },
+        { toolName: 'pwsh', command: 'echo x > .arch\\domain.mmd' },
+        { toolName: 'pwsh', command: 'Set-Content -Path docs/API_CONTRACT.md -Value x' },
+        { toolName: 'pwsh', command: 'Get-Item .arch/domain.mmd | Remove-Item -Force' },
+        { toolName: 'pwsh', command: 'echo {} > .dsh-gates.json' },
+        { toolName: 'pwsh', command: `echo x > ${absContractWin}` },
+        { toolName: 'bash', command: `echo x > ${absContractWin}` },
+        { toolName: 'pwsh', command: `echo x > "${absContractPosix}"` },
+        { toolName: 'pwsh', command: `Set-Content -Path "${absContractWin}" -Value x` },
+        { toolName: 'pwsh', command: `Get-Item "${absContractWin}" | Remove-Item -Force` },
       ];
-      for (const command of shellBlocked) {
+      for (const { toolName, command } of shellBlocked) {
         const res = evaluateFileGuard(
-          { toolName: 'pwsh', args: { command }, projectRoot: tmp },
+          { toolName, args: { command }, projectRoot: tmp },
           askCfg,
         );
-        assert.equal(res.allowed, false, `Shell 应拦截契约/配置写入: ${command}`);
+        assert.equal(res.allowed, false, `Shell(${toolName}) 应拦截契约/配置写入: ${command}`);
         assert.equal(res.decisionKind, 'deny');
       }
 
       const shellExcluded = [
-        'echo x > .arch/.evolve/draft.mmd',
-        'Set-Content -Path .arch\\.evolve\\draft.mmd -Value x',
-        'Get-Item .arch/.evolve/draft.mmd | Remove-Item -Force',
+        { toolName: 'pwsh', command: 'echo x > .arch/.evolve/draft.mmd' },
+        { toolName: 'pwsh', command: 'Set-Content -Path .arch\\.evolve\\draft.mmd -Value x' },
+        { toolName: 'pwsh', command: 'Get-Item .arch/.evolve/draft.mmd | Remove-Item -Force' },
+        { toolName: 'pwsh', command: `echo x > ${absExcludedWin}` },
+        { toolName: 'bash', command: `echo x > ${absExcludedWin}` },
+        { toolName: 'pwsh', command: `Set-Content -Path "${absExcludedPosix}" -Value x` },
       ];
-      for (const command of shellExcluded) {
+      for (const { toolName, command } of shellExcluded) {
         const res = evaluateFileGuard(
-          { toolName: 'pwsh', args: { command }, projectRoot: tmp },
+          { toolName, args: { command }, projectRoot: tmp },
           askCfg,
         );
-        assert.equal(res.allowed, true, `Shell 不应误拦 excluded 沙盘路径: ${command}`);
+        assert.equal(res.allowed, true, `Shell(${toolName}) 不应误拦 excluded 沙盘路径: ${command}`);
       }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
